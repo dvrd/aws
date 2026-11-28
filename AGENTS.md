@@ -8,6 +8,7 @@
 - `git` and network access the first time a lock is used: the tasks fetch the packages pinned in `.krs/packages.json` (`async`, `surf`) at their recorded commits, check them against the recorded hashes and keep them in `build/shared/<SHA-256 of the lock>/`. `krs` changes the pins: `krs update <pkg>@<tag>`. Check: `task deps`.
 - `openssl` on `PATH`: `cmd/tasks/signatures.odin` runs `openssl dgst` to check SigV4 signatures independently. Check: `openssl version`.
 - For the sanitized tasks (`test:credentials`, `test:loopback`, `test:native-errors`), a clang whose major version equals Odin's LLVM backend. Check: `odin report | grep LLVM`, then install `llvm@<N>`. `sanitizer_clang_select` in `cmd/tasks/common.odin` looks in `/opt/homebrew/opt/llvm@<N>/bin/clang`, `/usr/local/opt/llvm@<N>/bin/clang` and `/usr/lib/llvm-<N>/bin/clang`. If neither a versioned clang nor the system clang matches the `Backend: LLVM` major and no `ODIN_CLANG_PATH` is set, the task stops with `need clang <N>`.
+- CI (`.github/workflows/check.yml`) runs `task check` on Ubuntu and macOS for pushes to `main` and `develop` and for pull requests. It builds the Odin fork at `ODIN_COMMIT` and krs v0.3.1, installs LLVM of that compiler's major, and sets `AWS_TASK_TIMEOUT_SCALE` to 3. No secrets and no AWS access. The job limit is 30 minutes.
 
 ## Environment variables
 

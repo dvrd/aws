@@ -498,9 +498,8 @@ plan :: proc(runner: ^Runner) -> (result: json.Object, failure: Failure) {
 }
 
 // An instant with an explicit zone: YYYY-MM-DDTHH:MM:SS[.fraction](Z|+HH:MM|-HH:MM).
-// The fraction is dropped, which can only make an expiry look earlier.
-// Mirrors credential_instant_parse in src/credentials.odin (private there) and
-// must stay in step with it.
+// Dropping the fraction can only make an expiry earlier. Keep it in step with the private
+// credential_instant_parse in src/credentials.odin.
 instant_parse :: proc(text: string) -> (instant: time.Time, ok: bool) {
 	number :: proc(text: string) -> (value: int, ok: bool) {
 		for index in 0 ..< len(text) {
@@ -689,10 +688,9 @@ executable_find :: proc(runner: ^Runner, name: string) -> string {
 	return ""
 }
 
-// The real path of the AWS CLI, which receives live credentials: an absolute path
-// to a regular, executable file owned by this user or by root that group and
-// others cannot write. A link (such as Homebrew's) is resolved first, and only the
-// resolved file is checked and executed.
+// The real path of the AWS CLI, which receives live credentials. A link is resolved first;
+// the file must be absolute, regular, executable, owned by this user or root, and not
+// writable by group or others.
 aws_cli_trusted :: proc(path: string) -> (resolved: string, failure: Failure) {
 	if !os.is_absolute_path(path) {
 		return "", .AWS_CLI_Required

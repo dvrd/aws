@@ -10,7 +10,7 @@ import "core:sys/posix"
 import "core:time"
 
 BUILD_TIMEOUT :: 120 * time.Second
-// A program the tasks build and run: the native-errors driver, the consumer.
+// How long a program the tasks build may run: the native-errors driver, the consumer.
 RUN_TIMEOUT :: 120 * time.Second
 
 compiler :: proc() -> string {
@@ -148,10 +148,8 @@ sanitizer_clang_choose :: proc(
 	return "", false, fmt.aprintf("need clang %s: install llvm@%s or set ODIN_CLANG_PATH", backend_major, backend_major)
 }
 
-// Sanitized builds link the address sanitizer runtime of the clang that does the
-// linking, which must match the LLVM Odin was built with. Unless ODIN_CLANG_PATH
-// is already set, prefer a clang of that major version installed beside the
-// system one.
+// Sanitized builds link the sanitizer runtime of the linking clang, which must match Odin's
+// LLVM. Unless ODIN_CLANG_PATH is set, prefer a clang of that major version.
 sanitizer_clang_select :: proc() -> (ok: bool) {
 	explicit, _ := os.lookup_env("ODIN_CLANG_PATH", context.allocator)
 	report, report_code := output({compiler(), "report"})

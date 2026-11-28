@@ -74,7 +74,6 @@ loopback_run :: proc(mode, report: string) -> int {
 	observation := LOOPBACK_OBSERVATION
 	source := LOOPBACK_DEFAULT_PROBE
 	if mode == "observer" {
-		// The observer probe is compiled together with the observation it reports.
 		source = fmt.aprintf("%s/source", work)
 		if os.make_directory(source) != nil ||
 		   os.copy_file(fmt.aprintf("%s/get_observation.odin", source), observation) != nil ||

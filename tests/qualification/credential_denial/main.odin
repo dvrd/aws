@@ -66,8 +66,8 @@ scope_valid :: proc(bucket, region, key: string) -> bool {
 	return hex_id(parts[2][:32])
 }
 
-// This wrapper observes only status/count. It delegates to the actual SDK native
-// executor, preserving verified TLS, no redirects and no replay. No XML is kept.
+// Records only the status and a count, then delegates to the native executor: verified TLS,
+// no redirects, no replay. No XML is kept.
 capture_get :: proc(
 	url: string,
 	headers: []string,

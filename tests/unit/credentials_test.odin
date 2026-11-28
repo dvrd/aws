@@ -933,7 +933,7 @@ credential_test_bad_token_calls: int
 
 @(test)
 credential_scratch_holds_the_largest_resolution :: proc(t: ^testing.T) {
-	// Copies every reply into context.temp_allocator, as Surf's buffered client does.
+	// Copies every reply into context.temp_allocator, as http_execute_default does.
 	copying :: proc(request: HTTP_Request) -> ([]u8, HTTP_Result) {
 		reply := ""
 		switch {

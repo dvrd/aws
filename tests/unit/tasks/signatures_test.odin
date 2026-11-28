@@ -4,7 +4,7 @@ import "core:fmt"
 import "core:os"
 import "core:testing"
 
-// Unit tests of cmd/tasks/signatures.odin. They need openssl, as the task does.
+// These tests need openssl, as the task does.
 
 @(test)
 openssl_digests_and_the_aws_example_signature :: proc(t: ^testing.T) {

@@ -2,8 +2,6 @@ package main
 
 import "core:testing"
 
-// Unit tests of cmd/tasks/main.odin.
-
 @(test)
 commands_are_unique_documented_and_cover_the_check :: proc(t: ^testing.T) {
 	context.allocator = context.temp_allocator

@@ -4,8 +4,6 @@ import "core:fmt"
 import "core:os"
 import "core:testing"
 
-// Unit tests of cmd/tasks/native_errors.odin.
-
 @(test)
 the_native_error_programs_are_where_the_task_builds_them :: proc(t: ^testing.T) {
 	context.allocator = context.temp_allocator

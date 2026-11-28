@@ -5,8 +5,6 @@ import "core:os"
 import "core:strings"
 import "core:testing"
 
-// Unit tests of cmd/tasks/consumer.odin.
-
 @(test)
 the_consumer_vendors_exactly_the_recorded_dependencies :: proc(t: ^testing.T) {
 	context.allocator = context.temp_allocator

@@ -234,8 +234,7 @@ probe_digest :: proc(source: posix.FD, copy: posix.FD = -1) -> (digest: string, 
 	return string(hex.encode(sum[:])), .None
 }
 
-// Digest of the native probe: an absolute, regular, executable file owned by this
-// user that group and others cannot write.
+// Digest of the native probe, after probe_open's checks.
 binary_hash :: proc(path: string) -> (digest: string, failure: Failure) {
 	descriptor := probe_open(path) or_return
 	defer posix.close(descriptor)

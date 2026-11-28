@@ -193,8 +193,8 @@ s3_at_operations_emit_deterministic_signed_wire_and_preserve_outcomes :: proc(t:
 	fixture.signature = "703c365c9e031e61271a08e36dc622e00f12493b12901d9cf725e8f7f01f942b"
 	result = s3_delete(config, credentials, "a b/c+d", now, s3_exact_http)
 	testing.expect(t, result.ok && result.status == 204 && fixture.calls == 2)
-	// HEAD exercises the existing generic signing/request seam, not a new public
-	// S3 HEAD API. The callback is the entire wire executor; no sockets are opened.
+	// HEAD goes through the generic signing seam; there is no blocking HEAD call. The
+	// callback is the whole executor, so no socket is opened.
 	fixture.method = "HEAD"
 	fixture.signature = "fdd51dae18ee3b7b2f9a6fe56ccec529798be849c3d8f94093884fec89aaf4d2"
 	result = s3_object_request_at(config, credentials, "HEAD", "a b/c+d", nil, "", now, http_execute = s3_exact_http)
@@ -214,7 +214,7 @@ s3_at_operations_emit_deterministic_signed_wire_and_preserve_outcomes :: proc(t:
 	testing.expect(t, result.ok && fixture.calls == 4)
 	result = s3_put(config, {}, "a b/c+d", nil, "", now, s3_exact_http)
 	testing.expect(t, !result.ok && fixture.calls == 4)
-	// Do not add parameters to any old function-value type.
+	// Consumers store these procedures in variables of these exact types: keep the parameters.
 	put: proc(_: S3_Config, _: AWS_Credentials, _: string, _: []u8, _: string, _: time.Time, _: HTTP_Execute) -> S3_Result =
 		s3_put
 	file: proc(_: S3_Config, _: AWS_Credentials, _: string, _: string, _: string, _: time.Time, _: HTTP_Execute) -> S3_Result =

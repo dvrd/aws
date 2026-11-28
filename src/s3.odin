@@ -11,16 +11,12 @@ import "core:sync"
 import "core:time"
 import "shared:surf"
 
-// Without an endpoint the request goes to AWS: https://<bucket>.s3.<region>...,
-// or path style (https://s3.<region>.../<bucket>/) when path_style is set or the
-// bucket name contains a dot, which AWS's wildcard certificate cannot cover.
+// Without an endpoint the request goes to https://<bucket>.s3.<region>..., or path style
+// when path_style is set or the bucket has a dot, which AWS's wildcard certificate cannot cover.
 //
-// endpoint replaces the AWS origin for an isolated peer, a compatible store or the
-// bucket's own domain. It is "https://" and a lower-case host with an optional
-// port other than 443, and is signed and sent exactly as written. The bucket is
-// added to the path only when path_style is set; otherwise the endpoint is taken
-// to be the bucket's own origin, dotted name or not. ca_file is a private CA for
-// that endpoint.
+// endpoint replaces the AWS origin: "https://" and a lower-case host with an optional port
+// other than 443, signed and sent as written. The bucket goes into its path only with
+// path_style. ca_file is a private CA for that endpoint.
 S3_Config :: struct {
 	bucket, region:    string,
 	endpoint, ca_file: string,
@@ -31,11 +27,9 @@ AWS_Credentials :: struct {
 	access_key, secret_key, session_token: string,
 }
 
-// Optional process-wide observer of S3 object requests (put, delete and get) for
-// application metrics. started is the tick taken before the request was sent; ok
-// is false when S3 gave no expected answer. A GET answered 404 is ok: a missing
-// object is a valid answer, not a provider failure. Requests rejected before
-// sending are not observed. It runs on the requesting thread and must not block.
+// Optional process-wide observer of S3 PUT, DELETE and GET, for metrics. started is the
+// tick before sending; ok is false when S3 gave no expected answer (a GET's 404 is ok).
+// Requests rejected before sending are not observed. Runs on the requesting thread; must not block.
 S3_Observer :: #type proc(started: time.Tick, ok: bool)
 
 @(private)
@@ -61,11 +55,9 @@ S3_Write_Effect :: enum u8 {
 	Response_Received,
 }
 
-// The outcome of a PUT or DELETE. status is S3's HTTP status, 0 when no answer
-// arrived; ok is error == .None. A 2xx answer whose body could not be read or
-// copied is Unavailable with effect Response_Received: S3 did store the object
-// but the caller cannot know, and a retry is safe because PUT and DELETE are
-// idempotent.
+// The outcome of a PUT or DELETE. status is 0 when no answer arrived; ok is error == .None.
+// A 2xx whose body could not be read is Unavailable with Response_Received: S3 stored the
+// object, and a retry is safe because PUT and DELETE are idempotent.
 S3_Result :: struct {
 	status: int,
 	ok:     bool,
@@ -186,9 +178,8 @@ region_char_valid :: proc(ch: rune) -> bool {
 	return is_lower(ch) || is_digit(ch) || ch == '-'
 }
 
-// Keys are sent as given: "../" and other path segments reach S3 literally.
-// Validating a key that comes from outside is the caller's job, and s3_key_strict
-// is a check a caller can opt into.
+// Keys are sent as given: "../" reaches S3 literally. Callers validate keys from outside
+// input, for example with s3_key_strict.
 
 // The timeout of a PUT or DELETE: 15 s plus 1 s per whole MiB of body, at most
 // Surf's 120 s. A file upload gets 120 s.
@@ -207,11 +198,8 @@ s3_request_timeout :: proc(body_size: i64, file: bool) -> i64 {
 	return min(S3_REQUEST_TIMEOUT_MS + (body_size / (1 << 20)) * 1000, S3_REQUEST_TIMEOUT_MAX_MS)
 }
 
-// The outcome is in S3_Result.error. Blocks the calling thread until S3 answers or its timeout passes: 15 seconds
-// plus 1 second per MiB of body, at most 120 seconds. Not for an
-// event-loop thread: build the request with s3_put_request and send it through
-// the server's own transport instead.
-// now is the signing time; the zero time means time.now().
+// Blocks until S3 answers or 15 s plus 1 s per MiB pass, at most 120 s. On an event loop,
+// sign with s3_put_request and send through your own transport. A zero now means time.now().
 s3_put :: proc(
 	config: S3_Config,
 	credentials: AWS_Credentials,
@@ -233,11 +221,8 @@ s3_put :: proc(
 	)
 }
 
-// Stream a file with a fixed buffer, avoiding an archive-sized allocation.
-// The outcome is in S3_Result.error; an unreadable file is Invalid_Input.
-// Blocks the calling thread while it hashes the file and then for up to 120
-// seconds of upload. Not for an event-loop thread, and it has no request builder:
-// run it on a worker.
+// Streams a file through a fixed buffer; an unreadable file is Invalid_Input. Blocks while
+// it hashes the file and then up to 120 s, with no request builder: run it on a worker.
 s3_put_file :: proc(
 	config: S3_Config,
 	credentials: AWS_Credentials,
@@ -287,8 +272,7 @@ s3_put_file :: proc(
 	)
 }
 
-// The outcome is in S3_Result.error. Blocks the calling thread until S3 answers or 15 seconds pass. Not for an
-// event-loop thread: use s3_delete_request there.
+// Blocks until S3 answers or 15 s pass. On an event loop, use s3_delete_request.
 s3_delete :: proc(
 	config: S3_Config,
 	credentials: AWS_Credentials,
@@ -429,17 +413,13 @@ s3_input_valid :: proc(config: S3_Config, credentials: AWS_Credentials, key: str
 	return aws_credentials_valid(credentials) && s3_config_error(config) == "" && config.bucket != "" && key != ""
 }
 
-// One signed request for a transport the caller owns, such as an async client.
-// Building one does no I/O. headers holds only what was signed plus Authorization:
-// no Host, Content-Length, Expect or anything else an HTTP client sets itself, so
-// the client must send Host exactly as it appears in url.
+// One signed request for a transport the caller owns; building it does no I/O. headers hold
+// what was signed plus Authorization, nothing an HTTP client sets itself: send Host exactly
+// as it appears in url.
 //
-// url and headers borrow context.temp_allocator and body borrows the caller's
-// bytes: hand the request to a transport that copies it before either is
-// released. The signature is bound to the signing time, so build a new request
-// for a late retry instead of keeping this one. The caller's transport supplies
-// the timeout and the trust for S3_Config.ca_file, and reports the outcome
-// through s3_observe if the observer should see it.
+// url and headers borrow context.temp_allocator and body the caller's bytes, so the
+// transport must copy them. The signature is bound to its time: rebuild for a late retry.
+// The transport supplies the timeout and ca_file's trust, and calls s3_observe if wanted.
 S3_Request :: struct {
 	method:  string, // "GET", "HEAD", "PUT" or "DELETE"
 	url:     string,
@@ -506,10 +486,9 @@ s3_head_request :: proc(
 
 S3_KEY_BYTES_MAX :: 1024 // S3's own limit on a key
 
-// A strict check for keys built from outside input, for callers that opt in: no
-// empty key, nothing above S3's 1024 bytes, no control characters, and no empty,
-// "." or ".." segment (so no leading, trailing or doubled slash). The request
-// procs do not apply it, because S3 itself accepts such keys.
+// An opt-in check for keys from outside input: 1 to 1024 bytes, no control characters,
+// and no empty, "." or ".." segment (so no leading, trailing or doubled slash). The request
+// procs do not apply it, because S3 accepts such keys.
 s3_key_strict :: proc(key: string) -> bool {
 	if key == "" || len(key) > S3_KEY_BYTES_MAX {
 		return false
@@ -673,10 +652,8 @@ s3_object_headers_size :: proc(
 	return size + sigv4_authorization_size(credentials.access_key, config.region, "s3", signed)
 }
 
-// A presigned GET for a browser or another client to fetch directly. No I/O.
-// Returned URL is a bearer credential. Never persist it or include it in logs.
-// It stops working when the credentials that signed it expire, even if
-// expires_seconds has not passed.
+// A presigned GET for another client to fetch directly; no I/O. The URL is a bearer
+// credential: never log or persist it. It dies with the credentials that signed it.
 s3_download_url :: proc(
 	config: S3_Config,
 	credentials: AWS_Credentials,
@@ -959,11 +936,9 @@ s3_transport_error :: proc(failure: surf.HTTP_Error) -> S3_Error {
 	return .Unavailable
 }
 
-// Per-operation executor for s3_get. On an error status whose body exceeds
-// bytes_max, return the status with Too_Large; s3_get classifies the status.
-// It sends one signed GET ("Name: value" header
-// lines), never follows redirects, and returns at most bytes_max body bytes in
-// allocator (Too_Large otherwise). status is the HTTP status, 0 when none arrived.
+// Executor for s3_get: sends one signed GET without following redirects and returns at
+// most bytes_max body bytes in allocator, or Too_Large. status is 0 when none arrived; an
+// error status with an oversized body comes back with Too_Large, and s3_get classifies it.
 S3_Get_Execute :: proc(
 	url: string,
 	headers: []string,
@@ -976,10 +951,8 @@ S3_Get_Execute :: proc(
 	error: S3_Get_Error,
 )
 
-// Download one object, bounded by bytes_max (<= S3_GET_BYTES_MAX). The body uses
-// allocator and belongs to the caller; nothing is returned on error.
-// Blocks the calling thread for up to 120 seconds. Not for an event-loop thread:
-// use s3_get_request there.
+// Downloads one object of at most bytes_max (<= S3_GET_BYTES_MAX) bytes into allocator,
+// owned by the caller; nothing on error. Blocks up to 120 s; on an event loop use s3_get_request.
 s3_get :: proc(
 	config: S3_Config,
 	credentials: AWS_Credentials,
@@ -1078,11 +1051,9 @@ s3_get_native :: proc(
 	return taken, response.status, .None
 }
 
-// Gives the caller a body it frees with delete(body, allocator). Surf allocated
-// the body with allocator (no budget scope is configured), so a non-empty body
-// Surf can hand over is taken outright; its data starts at the allocation, so
-// that delete frees it. An empty body or one Surf cannot hand over is copied.
-// response must still be destroyed afterwards; ok is false when the copy fails.
+// Gives the caller a body to free with delete(body, allocator). A non-empty body surf can
+// hand over was allocated with allocator and starts at the allocation, so it is taken as is;
+// anything else is copied. response must still be destroyed; ok is false when the copy fails.
 @(private)
 s3_get_body_take :: proc(response: ^surf.Response, allocator: mem.Allocator) -> (body: []u8, ok: bool) {
 	if len(response.body) > 0 {

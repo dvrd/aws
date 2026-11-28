@@ -15,11 +15,9 @@ variables_wipe :: proc(variables: []cstring) {
 	}
 }
 
-// Runs one child in its own session with only the given environment, no input and
-// no error stream, and returns its exit code and at most limit bytes of output.
-// deadline is on the runner's monotonic clock. A child that outlives the deadline
-// or exceeds limit is killed with its process group and reaped before returning.
-// Once the child has been reaped its process id is never signalled.
+// Runs a child in its own session with only the given environment and no input or error
+// stream; returns its exit code and at most limit bytes of output. Past deadline (monotonic)
+// or limit it is killed with its group and reaped, and a reaped pid is never signalled.
 capture_child :: proc(
 	runner: ^Runner,
 	argv: []string,

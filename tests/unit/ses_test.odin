@@ -6,7 +6,6 @@ import "core:sync"
 import "core:testing"
 import "core:time"
 
-// Unit tests of src/ses.odin.
 @(test)
 ses_operation_uses_injected_http_and_preserves_outcomes :: proc(t: ^testing.T) {
 	sync.mutex_lock(&aws_test_http_mutex)

@@ -4,13 +4,9 @@ import "core:strings"
 import "core:testing"
 import "core:time"
 
-// Conformance with an independent signer: the library must produce the same
-// signatures as botocore, the signer inside the AWS CLI.
-// Reference signatures from botocore 2.34.40 (the signer inside the AWS CLI),
-// produced offline for the signing time 2013-05-24T00:00:00Z with synthetic
-// credentials. They hold the library to an independent implementation for keys
-// that need encoding, both addressing styles, the China partition, a session
-// token and a secret longer than one HMAC block.
+// Reference signatures from botocore 2.34.40, the signer inside the AWS CLI, made offline for
+// 2013-05-24T00:00:00Z with synthetic credentials. They cover keys that need encoding, both
+// addressing styles, the China partition, a session token and a secret over one HMAC block.
 Reference_Request :: struct {
 	method, key, bucket, region: string,
 	path_style:                  bool,

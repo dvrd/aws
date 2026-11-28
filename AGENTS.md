@@ -5,7 +5,7 @@
 ## Prerequisites
 
 - The Odin fork at `~/dev/oss/Odin`. Check: `odin version`. `ODIN_COMMIT` records the fork commit the suites are tested with; `task deps` reports drift from the pins.
-- `krs`, with the packages pinned in `.krs/packages.json` (`async`, `surf`) installed or linked into the shared collection. Check: `krs --version`, then `task deps`. Use `krs install`, `krs update <pkg>@<tag>` and `krs link <pkg>`; never edit the shared collection by hand.
+- `git` and network access the first time a lock is used: the tasks fetch the packages pinned in `.krs/packages.json` (`async`, `surf`) at their recorded commits, check them against the recorded hashes and keep them in `~/.cache/aws-tasks`. `krs` changes the pins: `krs update <pkg>@<tag>`. Check: `task deps`.
 - `openssl` on `PATH`: `cmd/tasks/signatures.odin` runs `openssl dgst` to check SigV4 signatures independently. Check: `openssl version`.
 - For the sanitized tasks (`test:credentials`, `test:loopback`, `test:native-errors`), a clang whose major version equals Odin's LLVM backend. Check: `odin report | grep LLVM`, then install `llvm@<N>`. `sanitizer_clang_select` in `cmd/tasks/common.odin` looks in `/opt/homebrew/opt/llvm@<N>/bin/clang`, `/usr/local/opt/llvm@<N>/bin/clang` and `/usr/lib/llvm-<N>/bin/clang`. If neither a versioned clang nor the system clang matches the `Backend: LLVM` major and no `ODIN_CLANG_PATH` is set, the task stops with `need clang <N>`.
 
@@ -14,7 +14,8 @@
 | Variable | Default | Meaning |
 |---|---|---|
 | `ODIN` | `odin` | the compiler |
-| `WEBTOOLS_SHARED` | `~/dev/oss/Odin/shared` | the shared collection that provides the dependencies |
+| `WEBTOOLS_SHARED` | unset: the pinned collection | another collection to take the dependencies from, such as `~/dev/oss/Odin/shared` to build against live checkouts; `task deps` reports how it differs from the pins |
+| `AWS_TASKS_CACHE` | `~/.cache/aws-tasks` | where pinned collections are kept, one directory per lock; safe to delete |
 | `ODIN_CLANG_PATH` | picked by `sanitizer_clang_select` | linker clang for sanitized builds; used as is when already set |
 
 The library itself reads `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`, `AWS_CREDENTIAL_EXPIRATION`, `AWS_PROFILE`, `AWS_SHARED_CREDENTIALS_FILE`, `HOME`, `AWS_CONTAINER_CREDENTIALS_RELATIVE_URI`, `AWS_EC2_METADATA_DISABLED` (exactly `true` disables IMDS), and in `load_s3_config` `AWS_S3_BUCKET`, `AWS_REGION` and `AWS_DEFAULT_REGION`. `AWS_CONTAINER_CREDENTIALS_FULL_URI` and `AWS_WEB_IDENTITY_TOKEN_FILE` are refused.
@@ -32,7 +33,7 @@ Run `task --list` for the current set.
 - `task test:signatures`: recompute the reference SigV4 signatures with OpenSSL.
 - `task test:consumer`: build and run a consumer that vendors the library.
 - `task test:credentials`, `task test:loopback`, `task test:native-errors`: sanitized runs against fixtures and an owned TLS peer.
-- `task deps`: compare the shared collection with the pins in `.krs/packages.json`.
+- `task deps`: fetch the pinned collection if this lock is new, and compare the collection in use with the pins in `.krs/packages.json`.
 - `task odin:pin`: record the current fork commit in `ODIN_COMMIT`.
 - `task qualify -- <command> --state-dir <dir>`: live AWS qualification (see below).
 - `task qualify:probe`: build the live qualification probe into `build/probe`.

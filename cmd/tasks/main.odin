@@ -1,8 +1,9 @@
 // The project's task runner. Taskfile.yml builds it to build/tasks and every task
 // is one of its commands, run from the repository root.
 //
-// ODIN selects the compiler (default "odin"). WEBTOOLS_SHARED selects the shared
-// collection that provides the dependencies (default ~/dev/oss/Odin/shared).
+// ODIN selects the compiler (default "odin"). The dependencies come from the pins
+// of .krs/packages.json, fetched once per lock into AWS_TASKS_CACHE (default
+// ~/.cache/aws-tasks); WEBTOOLS_SHARED selects another collection instead.
 package main
 
 import "core:fmt"

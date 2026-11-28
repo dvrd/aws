@@ -37,13 +37,24 @@ compiler_path :: proc() -> string {
 	return name
 }
 
-// The collection the dependencies are installed in.
+@(private = "file")
+shared_pinned: string
+
+// The collection the dependencies come from: WEBTOOLS_SHARED when it is set,
+// otherwise the pinned collection, which is fetched when this lock is new.
 shared_source :: proc() -> string {
 	if value, found := os.lookup_env("WEBTOOLS_SHARED", context.allocator); found && value != "" {
 		return value
 	}
-	home, _ := os.lookup_env("HOME", context.allocator)
-	return fmt.aprintf("%s/dev/oss/Odin/shared", home)
+	if shared_pinned == "" {
+		path, ok := pinned_collection(root_directory())
+		if !ok {
+			fail("cannot prepare the pinned dependencies; set WEBTOOLS_SHARED to a collection that has them")
+			os.exit(1)
+		}
+		shared_pinned = path
+	}
+	return shared_pinned
 }
 
 fail :: proc(format: string, arguments: ..any) -> int {

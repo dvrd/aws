@@ -53,7 +53,7 @@ Facts about the live code this design relies on:
   (`shared/surf/http.odin:85-95`), and Surf already reads a HEAD answer without a
   body (`shared/surf/http.odin:778-779`, `http1.response_apply_method`).
 - `s3_header_fields` (`src/s3.odin:544-564`) turns header lines into
-  `S3_Header` fields for `S3_Request` and **drops a line whose value is empty**
+  `S3_Header` fields for `S3_Request` and drops a line whose value is empty
   (`:550-553`). Any header that is signed must therefore have a non-empty value,
   or the async request would be missing a header its signature covers.
 
@@ -80,7 +80,7 @@ Decision for this library, PUT with options:
 | `x-amz-storage-class` | yes | the option value |
 | `x-amz-meta-<name>` | yes, each one | the option value |
 | `if-none-match` | yes | `*` |
-| `content-type` | **no** (unchanged) | the `content_type` argument |
+| `content-type` | no (unchanged) | the `content_type` argument |
 | `Expect` | no | empty (`Expect:` switches off curl's `100-continue`, `:625-639`) |
 
 `If-None-Match` is not an `x-amz-*` header, so signing it is a choice, not a
@@ -122,7 +122,7 @@ Ordering. `canonical_headers` (`botocore/auth.py:300`) lower-cases names, sorts
 them, and joins repeated values with `,`; `signed_headers` (`:324`) is the same
 sorted list joined by `;`. The library's `sigv4_sign` requires the list already
 sorted by byte-wise comparison of lower-case names. All names here are
-lower-case ASCII, so byte order equals botocore's `sorted()` order. Note that
+lower-case ASCII, so byte order equals botocore's `sorted()` order. The name
 `if-none-match` sorts between `host` and the `x-amz-*` block, and `content-type`
 (if it were ever signed) before `host`, so options cannot simply be appended:
 the build step merges them into the fixed headers (3.5).
@@ -194,7 +194,7 @@ unknown one.
 
 `x-amz-content-sha256` is the lower-case hex of the 32-byte SHA-256 of the
 payload. `x-amz-checksum-sha256` is the base64 (standard alphabet, with padding,
-always 44 characters ending in `=`) of the **same 32 bytes** (PutObject
+always 44 characters ending in `=`) of the same 32 bytes (PutObject
 reference: "the Base64 encoded, 256-bit SHA256 digest of the object"). Both come
 from one hash:
 
@@ -212,14 +212,14 @@ For the vectors' body `payload` that is
 `I59Z7VXnN8dxR89VrQwbAwttfudIp0JpUvm4UtWpNeU=`.
 
 Today `s3_object_sign` hashes the body itself but takes a file's digest as a
-hex **string** (`digest` parameter, `src/s3.odin:366`), which `s3_put_file`
+hex string (`digest` parameter, `src/s3.odin:366`), which `s3_put_file`
 builds with `hex.encode` into the temp allocator (`:262-263`, `:277`). The build
 should pass the raw `[32]u8` instead (`digest: ^[32]u8 = nil`) so that both
 encodings are written from the bytes on the stack, and the hex string allocation
 disappears as a side effect. (`s3_get` passes `EMPTY_PAYLOAD_SHA256` as a
 string, `:924`; it can pass nil and let the empty-body branch at `:378-379` apply.)
 
-The library does **not** send `x-amz-sdk-checksum-algorithm`. The PutObject
+The library does not send `x-amz-sdk-checksum-algorithm`. The PutObject
 reference says it only matters to SDKs and that sending it requires a matching
 `x-amz-checksum-<algorithm>` or `x-amz-trailer`; `x-amz-checksum-sha256` alone
 is enough for S3 to verify and store the checksum.
@@ -245,8 +245,8 @@ never typed: "the conformance credentials" are those of
 `REFERENCE_PRESIGNS[1]` (access key, secret and token). No key material appears
 in this document.
 
-Before generating anything, the script re-derived **all 38 existing
-`REFERENCE_REQUESTS` signatures** with the same method and they all matched.
+Before generating anything, the script re-derived all 38 existing
+`REFERENCE_REQUESTS` signatures with the same method and they all matched.
 Six keys (`a/../b`, `dou//ble`, `/leading`) need botocore's
 `_normalize_url_path` (`:384`) switched off, because S3 does not normalise
 object keys and the library signs the path as sent; the other 32 match with
@@ -268,8 +268,8 @@ signing time 2013-05-24T00:00:00Z, PUT body `payload` (HEAD: empty).
 | 5 | metadata value `"  two  spaces  here "` (botocore canonicalises; the library would reject it, 1.2) | `host;x-amz-content-sha256;x-amz-date;x-amz-meta-note` | `e4bde2cd2beb6bb4f042f980e146cbbb39f676683889a1bf25c3a36521656baf` |
 | 6 | all options (1 to 4 together) | `host;if-none-match;x-amz-checksum-sha256;x-amz-content-sha256;x-amz-date;x-amz-meta-drive-id;x-amz-meta-modified-time;x-amz-storage-class` | `9ed4f96d49abde0e5d4d08a4a53f9b49eb786884579dc7cf36cde353cab09a2c` |
 | 7 | all options and a session token | `host;if-none-match;x-amz-checksum-sha256;x-amz-content-sha256;x-amz-date;x-amz-meta-drive-id;x-amz-meta-modified-time;x-amz-security-token;x-amz-storage-class` | `bf2c36962cc48a1be68cda80e30bc3b8c3c5e72cf57182bf5983c2b359562d5b` |
-| 8 | all options, `content-type: application/gzip` **signed** (botocore's default) | `content-type;host;if-none-match;x-amz-checksum-sha256;x-amz-content-sha256;x-amz-date;x-amz-meta-drive-id;x-amz-meta-modified-time;x-amz-storage-class` | `b53b097eee16d69d2325b0c7be71d366dceae5b52bca11dd7ad8d280527b7961` |
-| 9 | all options, `content-type: application/gzip` **sent unsigned** (this library's rule) | same as row 6 | `9ed4f96d49abde0e5d4d08a4a53f9b49eb786884579dc7cf36cde353cab09a2c` (equal to row 6) |
+| 8 | all options, `content-type: application/gzip` signed (botocore's default) | `content-type;host;if-none-match;x-amz-checksum-sha256;x-amz-content-sha256;x-amz-date;x-amz-meta-drive-id;x-amz-meta-modified-time;x-amz-storage-class` | `b53b097eee16d69d2325b0c7be71d366dceae5b52bca11dd7ad8d280527b7961` |
+| 9 | all options, `content-type: application/gzip` sent unsigned (this library's rule) | same as row 6 | `9ed4f96d49abde0e5d4d08a4a53f9b49eb786884579dc7cf36cde353cab09a2c` (equal to row 6) |
 | 10 | HEAD, no options | `host;x-amz-content-sha256;x-amz-date` | `c5760ce280d86aa754f1cf8e5e432392f049b640239b70c22003a9416e630610` |
 | 11 | HEAD, `x-amz-checksum-mode: ENABLED` | `host;x-amz-checksum-mode;x-amz-content-sha256;x-amz-date` | `de1a1031324d7fe9847a2e1ce47242a3613e704529cb5dd011d4772875ca8ba8` |
 
@@ -561,8 +561,8 @@ observer sees HEAD like GET: a 404 is an expected answer.
 
 ### 3.4 Reporting the write-once refusal
 
-PutObject with `If-None-Match: *` answers **412 Precondition Failed** when the
-key exists, and **409 ConditionalRequestConflict** when a conflicting write
+PutObject with `If-None-Match: *` answers 412 Precondition Failed when the
+key exists, and 409 ConditionalRequestConflict when a conflicting write
 raced it ("On a 409 failure you should retry the upload", PutObject reference).
 
 **Decision: add `S3_Error.Precondition_Failed`** and map 412 to it in
@@ -573,7 +573,7 @@ the library sends today carries a precondition, so the new mapping changes no
 existing outcome. The name follows HTTP rather than this use (`Exists`), because
 later `If-Match` support would answer 412 for a different reason.
 
-- 409 is `Unavailable` (retry) **for a PUT that carried `If-None-Match`**, and
+- 409 is `Unavailable` (retry) for a PUT that carried `If-None-Match`, and
   stays `Rejected` in `s3_status_error` otherwise, because a generic 409 is not
   known to be retryable.
 - `effect` is `Response_Received` for both: S3 answered and did not store.

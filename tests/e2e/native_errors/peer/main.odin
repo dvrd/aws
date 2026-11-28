@@ -3,19 +3,27 @@
 // Usage: <driver> --probe <probe-binary> [--report <path>], run from the repository
 // root. Each case serves one TLS 1.3 connection to the probe built from
 // tests/e2e/native_errors/probe and checks what both sides observed.
+//
+// The server runs on async's runtime through shared:async/connection. The fork's
+// core:nbio loop hangs on Linux: io_uring_enter waits for a completion while a
+// callback queued from another callback sits unread, so the handshake timeout
+// never fires. async's TLS server tests left that loop for the same reason.
 package main
 
 import "core:bytes"
+import async "shared:async"
+import adapter "shared:async/connection"
 import tls "shared:async/tls"
 import credentials "shared:async/tls/credentials"
 import store "shared:async/tls/credentials/store"
 import "core:encoding/json"
 import "core:fmt"
-import "core:nbio"
+import "core:mem"
 import "core:net"
 import "core:os"
 import "core:strconv"
 import "core:strings"
+import "core:sync"
 import "core:time"
 
 MARKER :: "private-native-loopback-marker"
@@ -85,7 +93,6 @@ Error_Mapping :: struct {
 
 Session :: struct {
 	server:      tls.Server_Async_Conn,
-	tcp:         nbio.TCP_Async_Connection,
 	handshake:   tls.Server_Async_Handshake_Operation,
 	read:        net.Async_Operation,
 	write:       net.Async_Operation,
@@ -102,6 +109,23 @@ Session :: struct {
 	observed:    ^Observed,
 	closing:     bool,
 	closed:      bool,
+}
+
+// One accepted socket, served on a single task of an async runtime.
+Owned_Peer :: struct {
+	session:   ^Session,
+	store:     ^store.Store,
+	allocator: mem.Allocator,
+	runtime:   async.Runtime,
+	task:      async.Task,
+	socket:    async.Socket,
+	loop:      adapter.Executor,
+	transport: adapter.Transport,
+	// Set once the TLS server has accepted its handshake, so cancellation closes
+	// through that server rather than the raw socket.
+	ready:     bool,
+	failure:   string,
+	finished:  sync.Sema,
 }
 
 // The child that is still running, so a failed check never leaves it behind.
@@ -344,6 +368,112 @@ child_environment :: proc() -> []string {
 	return environment[:]
 }
 
+peer_done :: proc(p: rawptr) {
+	sync.post(&(cast(^Owned_Peer)p).finished)
+}
+
+peer_resume :: proc(p: rawptr) -> async.Resume_Result {
+	peer := cast(^Owned_Peer)p
+	if !peer.ready {
+		if error := adapter.init_executor(&peer.loop, &peer.runtime, &peer.task); error.kind != .None {
+			peer.failure = "owned executor rejected"
+			return .Done
+		}
+		if error := adapter.init_transport(&peer.transport, &peer.loop, peer.socket); error.kind != .None {
+			peer.failure = "owned transport rejected"
+			return .Done
+		}
+		config := tls.Server_Async_Config {
+			store             = peer.store,
+			handshake_timeout = PEER_TIMEOUT,
+		}
+		bound := tls.server_async_server(
+			&peer.session.server,
+			adapter.stream(&peer.transport),
+			adapter.executor(&peer.loop),
+			config,
+			peer.allocator,
+		)
+		if bound != nil {
+			peer.failure = "owned TLS server rejected its configuration"
+			return .Done
+		}
+		peer.session.close = {
+			callback  = session_closed,
+			user_data = peer.session,
+		}
+		peer.session.handshake = {
+			callback  = handshake_done,
+			user_data = peer.session,
+		}
+		deadline := time.time_add(time.now(), PEER_TIMEOUT)
+		started := tls.server_async_handshake(&peer.session.server, &peer.session.handshake, deadline)
+		if started != nil {
+			tls.server_async_abandon(&peer.session.server)
+			peer.failure = "owned TLS handshake not accepted"
+			return .Done
+		}
+		peer.ready = true
+	}
+	if adapter.fault(&peer.loop) != .None {
+		tls.server_async_abandon(&peer.session.server)
+		peer.failure = "owned connection failed"
+		return .Done
+	}
+	result := adapter.drive(&peer.loop)
+	if adapter.fault(&peer.loop) != .None {
+		tls.server_async_abandon(&peer.session.server)
+		peer.failure = "owned connection failed"
+		return .Done
+	}
+	if peer.session.closed && adapter.quiescent(&peer.loop) {
+		return .Done
+	}
+	return result
+}
+
+peer_cancel :: proc(p: rawptr) -> async.Resume_Result {
+	peer := cast(^Owned_Peer)p
+	if !peer.ready || peer.session.closed {
+		return .Done
+	}
+	if !peer.session.closing {
+		peer.session.closing = true
+		connection := tls.server_async_connection(&peer.session.server)
+		if net.async_close(connection, &peer.session.close) != nil {
+			tls.server_async_abandon(&peer.session.server)
+			peer.session.closed = true
+		}
+	}
+	adapter.abort(&peer.loop)
+	result := adapter.drive(&peer.loop)
+	if peer.session.closed && adapter.quiescent(&peer.loop) {
+		return .Done
+	}
+	return result
+}
+
+// Waits until the task's on_done runs. A task that is still waiting is cancelled
+// and given one more window; past that the process exits so the case cannot sit
+// until the driver's own deadline.
+peer_join :: proc(peer: ^Owned_Peer) {
+	if sync.sema_wait_with_timeout(&peer.finished, CHILD_TIMEOUT) {
+		return
+	}
+	_ = async.cancel(&peer.runtime, &peer.task)
+	_ = async.wake(&peer.runtime, &peer.task)
+	if !sync.sema_wait_with_timeout(&peer.finished, 5 * time.Second) {
+		fail("owned peer did not retire")
+	}
+}
+
+peer_release :: proc(peer: ^Owned_Peer) {
+	error := async.destroy(&peer.runtime)
+	if error.kind != .None && error.kind != .Not_Initialized {
+		fail("owned runtime not released")
+	}
+}
+
 serve :: proc(
 	socket: net.TCP_Socket,
 	credential_store: ^store.Store,
@@ -351,35 +481,61 @@ serve :: proc(
 	status: int,
 	observed: ^Observed,
 ) {
-	s := new(Session)
-	defer free(s)
-	s.method = method
-	s.status = status
-	s.observed = observed
-	if nbio.tcp_async_connection_init(&s.tcp, socket) != nil {
+	peer := new(Owned_Peer)
+	defer free(peer)
+	peer.session = new(Session)
+	defer free(peer.session)
+	peer.session.method = method
+	peer.session.status = status
+	peer.session.observed = observed
+	peer.store = credential_store
+	peer.allocator = context.allocator
+	peer.task = {
+		data      = peer,
+		resume    = peer_resume,
+		on_cancel = peer_cancel,
+		on_done   = peer_done,
+	}
+	if async.init(&peer.runtime, {workers = 1, task_capacity = 1, io_capacity = 4}).kind != .None {
 		net.close(socket)
+		fail("owned runtime not available")
+	}
+	defer peer_release(peer)
+	if async.start(&peer.runtime).kind != .None {
+		net.close(socket)
+		peer_release(peer)
+		fail("owned runtime not started")
+	}
+	if async.register(&peer.runtime, &peer.task).kind != .None {
+		net.close(socket)
+		peer_release(peer)
+		fail("owned task not registered")
+	}
+	adopted: async.Error
+	peer.socket, adopted = async.adopt(&peer.runtime, &peer.task, socket)
+	if adopted.kind != .None {
+		_ = async.cancel(&peer.runtime, &peer.task)
+		_ = async.wake(&peer.runtime, &peer.task)
+		peer_join(peer)
 		observed.failure = "owned connection not associated"
 		return
 	}
-	config := tls.Server_Async_Config {
-		store             = credential_store,
-		handshake_timeout = PEER_TIMEOUT,
+	if !async.wake(&peer.runtime, &peer.task) {
+		_ = async.cancel(&peer.runtime, &peer.task)
+		peer_join(peer)
+		peer_release(peer)
+		fail("owned task not queued")
 	}
-	transport := nbio.tcp_async_connection(&s.tcp)
-	if tls.server_async_server(&s.server, transport, nbio.async_executor(), config, context.allocator) != nil {
-		fail("owned TLS server rejected its configuration")
+	peer_join(peer)
+	if peer.failure != "" {
+		peer_release(peer)
+		fail("owned peer failed: %s", peer.failure)
 	}
-	s.handshake = {
-		callback  = handshake_done,
-		user_data = s,
-	}
-	if tls.server_async_handshake(&s.server, &s.handshake) != nil {
-		fail("owned TLS handshake not accepted")
-	}
-	if nbio.run() != nil || !s.closed {
+	if !peer.session.closed {
+		peer_release(peer)
 		fail("owned peer did not retire")
 	}
-	if tls.server_async_stats(&s.server).live_bytes != 0 && observed.failure == "" {
+	if tls.server_async_stats(&peer.session.server).live_bytes != 0 && observed.failure == "" {
 		observed.failure = "owned TLS memory retained"
 	}
 }
@@ -578,10 +734,6 @@ main :: proc() {
 		fail("Usage: %s --probe <probe-binary> [--report <path>]", os.args[0])
 	}
 
-	if nbio.acquire_thread_event_loop() != nil {
-		fail("event loop not available")
-	}
-	defer nbio.release_thread_event_loop()
 	credential_store := credential_store_load()
 
 	cases := make([dynamic]Case, 0, 13)

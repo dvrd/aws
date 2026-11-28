@@ -71,7 +71,6 @@ trees_are_copied_without_hidden_files :: proc(t: ^testing.T) {
 	testing.expect(t, os.is_file(fmt.aprintf("%s/target/a.odin", work)))
 	testing.expect(t, !os.exists(fmt.aprintf("%s/target/.hidden", work)))
 	testing.expect(t, !os.exists(fmt.aprintf("%s/target/.git", work)))
-	// SHA-256 of "source/a.odin".
 	testing.expect_value(t, sha256_file(fmt.aprintf("%s/target/a.odin", work)), SHA256_OF_SOURCE_A)
 	testing.expect_value(t, sha256_file(fmt.aprintf("%s/absent", work)), "")
 }

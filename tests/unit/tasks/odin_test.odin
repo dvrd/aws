@@ -1,4 +1,3 @@
-// Unit tests of cmd/tasks/odin.odin.
 package main
 
 import "core:os"

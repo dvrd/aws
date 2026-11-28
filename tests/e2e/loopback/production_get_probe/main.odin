@@ -25,8 +25,8 @@ main :: proc() {
 		path_style = true,
 	}
 
-	// This intentionally uses the public SIGNED operation and its DEFAULT native
-	// executor, not an injected HTTP callback. The owned peer closes during TLS.
+	// The public s3_get with its default native executor, not an injected callback.
+	// The owned peer closes during TLS.
 	body, error := aws.s3_get(
 		config,
 		{access_key = "fixture-access", secret_key = "fixture-secret"},

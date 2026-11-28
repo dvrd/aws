@@ -299,9 +299,8 @@ pin_install :: proc(pin: Pin, tree, target: string) -> bool {
 	return digest == pin.hash
 }
 
-// The collection that holds exactly the pins of .krs/packages.json, fetched and
-// checked against their hashes the first time a lock is seen and kept in
-// pins_cache(root) after that.
+// The collection holding exactly the pins of .krs/packages.json, fetched and checked the
+// first time a lock is seen, then reused from pins_cache(root).
 pinned_collection :: proc(root: string, cache := "") -> (path: string, ok: bool) {
 	lock, read_error := os.read_entire_file(fmt.aprintf("%s/.krs/packages.json", root), context.allocator)
 	if read_error != nil {

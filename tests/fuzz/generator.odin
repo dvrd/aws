@@ -1,9 +1,7 @@
 package aws
 
-// Deterministic input generators shared by the fuzz tests.
-// Deterministic random inputs for everything that parses text from outside. The
-// properties are that nothing indexes out of range and that an accepted value
-// has the shape its check promises.
+// Deterministic random inputs for everything that parses text from outside. The properties:
+// nothing indexes out of range, and an accepted value has the shape its check promises.
 Fuzz :: struct {
 	state: u64,
 }

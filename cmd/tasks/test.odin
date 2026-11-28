@@ -118,14 +118,9 @@ layout_command :: proc(arguments: []string) -> int {
 	return 1 if len(problems) > 0 else 0
 }
 
-// Runs the suites against a staged copy of the checkout, so nothing is written
-// into it. A suite is any directory under tests/ that holds a *_test.odin file.
-//
-// A suite that declares the package of src/ is compiled together with a copy of
-// the library, and one under tests/.../<name>/ that declares the package of
-// cmd/<name>/ together with a copy of that program, so its tests see private
-// names; tests/support/<name>/ is added to both. Any other suite is a program
-// of its own and compiled as it is.
+// Runs every directory under tests/ holding a *_test.odin file, against a staged copy of
+// the checkout. A suite declaring the package of src/ or cmd/<name>/ is compiled with a copy
+// of that package and tests/support/<name>/, so it sees private names; others stand alone.
 test_command :: proc(arguments: []string) -> int {
 	selected := "all"
 	dependencies := shared_source()

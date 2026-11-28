@@ -61,13 +61,9 @@ ses_config_valid :: proc(config: SES_Config) -> bool {
 	return true
 }
 
-// This request owns no persistent data. Caller bounds its temporary allocator.
-// SES has no idempotency token: ambiguous transport failures can duplicate alerts.
-// Blocks the calling thread for up to 15 seconds. now is the signing time; the
-// zero time means time.now(). Rejected is any answer from SES other than 200,
-// throttles and 5xx included: SES acknowledged the request and it is not replayed
-// here. A 200 whose body is lost or unreadable is Invalid_Response, for the same
-// reason. Unavailable means no answer arrived, so only Unavailable is safe to retry.
+// Blocks up to 15 s and allocates only in context.temp_allocator; a zero now means time.now().
+// SES has no idempotency token, so only Unavailable (no answer) is safe to retry: any other
+// answer than 200 is Rejected, throttles included, and a 200 with a lost body is Invalid_Response.
 ses_send :: proc(
 	config: SES_Config,
 	credentials: AWS_Credentials,

@@ -5,8 +5,6 @@ import "core:os"
 import "core:strings"
 import "core:testing"
 
-// Unit tests of cmd/tasks/credentials.odin.
-
 @(test)
 credential_options_are_checked_before_anything_is_built :: proc(t: ^testing.T) {
 	context.allocator = context.temp_allocator

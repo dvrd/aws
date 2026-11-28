@@ -26,11 +26,9 @@ Sigv4_Input :: struct {
 	stamp:                                string, // YYYYMMDDTHHMMSSZ
 }
 
-// Writes the 64-character lower-case hex signature into signature; the caller
-// formats the Authorization header or the X-Amz-Signature parameter. The
-// canonical request is fed into a SHA-256 context piece by piece and never built
-// as a string. The secret and the keys derived from it stay on the stack and are
-// erased before returning. A stamp shorter than its date leaves signature zeroed.
+// Writes the 64-character lower-case hex signature, streaming the canonical request into
+// SHA-256 without building it. The secret and derived keys stay on the stack and are erased
+// before returning. A stamp shorter than its date leaves signature zeroed.
 @(private)
 sigv4_sign :: proc(secret: string, input: Sigv4_Input, signature: ^[64]u8) {
 	signature^ = {}
@@ -124,11 +122,10 @@ sigv4_update :: proc(hasher: ^hash.Context, parts: ..string) {
 	}
 }
 
-// The shared tail of every signer: derives the signing key from secret, then
-// HMACs the string to sign, "AWS4-HMAC-SHA256\n" stamp "\n" scope "\n" and the hex
-// of canonical_digest, into tag. scope is given in pieces that are signed in
-// order. The secret and every derived key stay on the stack and are erased before
-// returning, so no copy outlives the caller's credentials.
+// The shared tail of every signer: derives the signing key from secret and HMACs the string
+// to sign ("AWS4-HMAC-SHA256\n" stamp "\n" scope "\n" hex of canonical_digest) into tag.
+// scope comes in pieces signed in order. The secret and derived keys stay on the stack and
+// are erased before returning.
 @(private)
 sigv4_signature_from_digest :: proc(
 	secret, region, service, stamp: string,

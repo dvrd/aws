@@ -276,7 +276,7 @@ pin_fetch :: proc(pin: Pin, work: string) -> (tree: string, ok: bool) {
 		{"tar", "-xf", archive, "-C", tree},
 	}
 	for step in steps {
-		if run(step, timeout = BUILD_TIMEOUT) != 0 {
+		if run(step, timeout = task_timeout(BUILD_TIMEOUT)) != 0 {
 			fail("%s: %s failed for %s", pin.name, step[0], pin.source)
 			return "", false
 		}

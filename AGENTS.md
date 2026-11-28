@@ -17,6 +17,7 @@
 | `WEBTOOLS_SHARED` | unset: the pinned collection | another collection to take the dependencies from, such as `~/dev/oss/Odin/shared` to build against live checkouts; `task deps` reports how it differs from the pins |
 | `AWS_TASKS_CACHE` | `build/shared` in the checkout | where pinned collections are kept, one directory per lock; safe to delete. The pre-push hook sets it to the checkout's directory for the copy it tests |
 | `ODIN_CLANG_PATH` | picked by `sanitizer_clang_select` | linker clang for sanitized builds; used as is when already set |
+| `AWS_TASK_TIMEOUT_SCALE` | `1` | positive integer multiplier for the 120 s child deadlines `BUILD_TIMEOUT` and `RUN_TIMEOUT` |
 
 The library itself reads `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`, `AWS_CREDENTIAL_EXPIRATION`, `AWS_PROFILE`, `AWS_SHARED_CREDENTIALS_FILE`, `HOME`, `AWS_CONTAINER_CREDENTIALS_RELATIVE_URI`, `AWS_EC2_METADATA_DISABLED` (exactly `true` disables IMDS), and in `load_s3_config` `AWS_S3_BUCKET`, `AWS_REGION` and `AWS_DEFAULT_REGION`. `AWS_CONTAINER_CREDENTIALS_FULL_URI` and `AWS_WEB_IDENTITY_TOKEN_FILE` are refused.
 

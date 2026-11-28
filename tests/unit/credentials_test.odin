@@ -231,7 +231,7 @@ credential_probe_allocate :: proc(
 		}
 	}
 	if mode == .Free && old_memory != nil && old_size > 0 {
-		// The refresh's scratch buffer is freed with the cache's allocator after every refresh; the counter tracks snapshot frees.
+		// The scratch buffer is freed when the cache is destroyed. The counter tracks snapshot frees.
 		if old_size != CREDENTIAL_SCRATCH_BYTES {
 			probe.frees += 1
 		}
@@ -1885,6 +1885,79 @@ credential_cache_init_refuses_bad_arguments :: proc(t: ^testing.T) {
 	testing.expect_value(t, held.secret_key, "old-secret")
 	credential_lease_release(&cache, &held)
 	testing.expect_value(t, credential_cache_destroy(&cache).kind, .None)
+}
+
+@(test)
+credential_cache_init_reports_when_the_scratch_cannot_be_allocated :: proc(t: ^testing.T) {
+	probe := Credential_Probe {
+		backing = context.allocator,
+		fail_at = 1,
+	}
+	allocator := mem.Allocator {
+		procedure = credential_probe_allocate,
+		data      = &probe,
+	}
+	clock := Credential_Test_Clock {
+		now = credential_test_instant("2023-12-01T00:00:00Z"),
+	}
+	cache: Credential_Cache
+	testing.expect_value(
+		t,
+		credential_cache_init(&cache, credential_test_http, credential_test_clock, &clock, allocator = allocator).kind,
+		.Allocation_Failed,
+	)
+	testing.expect(t, cache.execute == nil && cache.scratch == nil)
+	testing.expect_value(t, probe.frees, 0)
+	testing.expect_value(t, credential_refresh(&cache).kind, .Invalid_Argument)
+}
+
+@(test)
+credential_cache_init_again_reuses_the_scratch :: proc(t: ^testing.T) {
+	clock := Credential_Test_Clock {
+		now = credential_test_instant("2023-12-01T00:00:00Z"),
+	}
+	cache: Credential_Cache
+	testing.expect_value(t, credential_cache_init(&cache, credential_test_http, credential_test_clock, &clock).kind, .None)
+	scratch := raw_data(cache.scratch)
+	testing.expect_value(t, credential_cache_init(&cache, credential_test_http, credential_test_clock, &clock).kind, .None)
+	testing.expect(t, raw_data(cache.scratch) == scratch && len(cache.scratch) == CREDENTIAL_SCRATCH_BYTES)
+	testing.expect_value(t, credential_cache_destroy(&cache).kind, .None)
+}
+
+@(test)
+credential_refresh_allocates_nothing_of_scratch_size :: proc(t: ^testing.T) {
+	saved := credential_test_env_push()
+	defer credential_test_env_pop(saved)
+	directory, error := os.make_directory_temp("", "aws-cache-scratch-*", context.allocator)
+	testing.expect(t, error == nil)
+	defer delete(directory)
+	defer os.remove(directory)
+	credential_test_absent(directory)
+	testing.expect(t, os.set_env("AWS_CONTAINER_CREDENTIALS_RELATIVE_URI", "/v2/credentials/fixture") == nil)
+	clock := Credential_Test_Clock {
+		now = credential_test_instant("2023-12-01T00:00:00Z"),
+	}
+	http := Credential_Test_HTTP {
+		body = CREDENTIAL_TEST_OLD,
+	}
+	credential_test_http_state = &http
+	defer credential_test_http_state = nil
+	tracking: mem.Tracking_Allocator
+	mem.tracking_allocator_init(&tracking, context.allocator)
+	defer mem.tracking_allocator_destroy(&tracking)
+	cache: Credential_Cache
+	testing.expect_value(
+		t,
+		credential_test_cache(&cache, &clock, mem.tracking_allocator(&tracking)).kind,
+		.None,
+	)
+	defer credential_cache_destroy(&cache)
+	scratch := raw_data(cache.scratch)
+	testing.expect(t, len(cache.scratch) == CREDENTIAL_SCRATCH_BYTES && scratch != nil)
+	before := tracking.total_memory_allocated
+	testing.expect_value(t, credential_refresh(&cache).kind, .None)
+	testing.expect(t, raw_data(cache.scratch) == scratch)
+	testing.expect(t, tracking.total_memory_allocated - before < i64(CREDENTIAL_SCRATCH_BYTES))
 }
 
 @(test)

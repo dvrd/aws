@@ -1062,6 +1062,10 @@ credential_fetch_document :: proc(
 	)
 }
 
+// How long one ECS or EC2 metadata call waits.
+CREDENTIAL_METADATA_TIMEOUT_MS :: 1500
+#assert(CREDENTIAL_METADATA_TIMEOUT_MS <= HTTP_TIMEOUT_MAX_MS)
+
 @(private)
 credential_metadata_call :: proc(
 	execute: HTTP_Execute,
@@ -1076,7 +1080,7 @@ credential_metadata_call :: proc(
 	}
 
 	reply, result := execute(
-		{method = method, url = url, headers = headers, allow_http = true, timeout_ms = 1500},
+		{method = method, url = url, headers = headers, allow_http = true, timeout_ms = CREDENTIAL_METADATA_TIMEOUT_MS},
 	)
 
 	if !result.ok {

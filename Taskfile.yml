@@ -4,7 +4,7 @@ silent: true
 
 # Every task is a command of cmd/tasks, an Odin program built to build/tasks.
 # ODIN selects the compiler. The dependencies are the pins of .krs/packages.json,
-# fetched once per lock; WEBTOOLS_SHARED selects another collection instead (for
+# fetched once per lock into build/shared; WEBTOOLS_SHARED selects another collection instead (for
 # example ~/dev/oss/Odin/shared, to build against live checkouts).
 
 tasks:
@@ -27,6 +27,12 @@ tasks:
     deps: [tasks]
     cmds:
       - build/tasks deps {{.CLI_ARGS}}
+
+  deps:install:
+    desc: Fetch the packages pinned in .krs/packages.json into build/shared
+    deps: [tasks]
+    cmds:
+      - build/tasks deps:install
 
   hooks:install:
     desc: Run task check on every commit before it is pushed

@@ -130,7 +130,7 @@ a_pin_is_fetched_only_from_a_plain_source_at_a_full_commit :: proc(t: ^testing.T
 the_collection_directory_follows_the_lock :: proc(t: ^testing.T) {
 	context.allocator = context.temp_allocator
 	one, two := pins_key(transmute([]u8)string("a")), pins_key(transmute([]u8)string("b"))
-	testing.expect_value(t, len(one), 16)
+	testing.expect_value(t, len(one), 64)
 	testing.expect(t, one != two)
 	testing.expect_value(t, one, pins_key(transmute([]u8)string("a")))
 }

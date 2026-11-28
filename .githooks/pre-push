@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# The exported copies reuse the pinned dependencies this checkout has fetched.
+export AWS_TASKS_CACHE="${AWS_TASKS_CACHE:-$(git rev-parse --show-toplevel)/build/shared}"
+
 work=$(mktemp -d "${TMPDIR:-/tmp}/aws-pre-push.XXXXXX")
 trap 'rm -rf -- "$work"' EXIT
 trap 'exit 1' HUP INT TERM

@@ -2,8 +2,8 @@
 // is one of its commands, run from the repository root.
 //
 // ODIN selects the compiler (default "odin"). The dependencies come from the pins
-// of .krs/packages.json, fetched once per lock into AWS_TASKS_CACHE (default
-// ~/.cache/aws-tasks); WEBTOOLS_SHARED selects another collection instead.
+// of .krs/packages.json, fetched once per lock into build/shared;
+// WEBTOOLS_SHARED selects another collection instead.
 package main
 
 import "core:fmt"
@@ -19,6 +19,7 @@ Command :: struct {
 
 COMMANDS := [?]Command {
 	{"deps", deps_command, "deps [--strict]", "Compare the shared collection with the pins in .krs/packages.json."},
+	{"deps:install", deps_install_command, "deps:install", "Fetch the packages pinned in .krs/packages.json into build/shared."},
 	{"odin", odin_command, "odin [--strict]", "Compare the compiler with the Odin fork commit in ODIN_COMMIT."},
 	{"check", check_command, "check", "Type-check the library and run every offline test."},
 	{"build", build_command, "build [Odin flags]", "Type-check the library with vet and warnings as errors."},

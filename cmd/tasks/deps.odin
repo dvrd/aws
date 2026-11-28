@@ -227,20 +227,20 @@ hash_checkout :: proc(checkout: string) -> (digest: string, ok: bool) {
 	return dep_digest(checkout, selected)
 }
 
-// Where pinned collections are kept: AWS_TASKS_CACHE, or ~/.cache/aws-tasks.
-pins_cache :: proc() -> string {
+// Where pinned collections are kept: build/shared in the checkout. AWS_TASKS_CACHE
+// names another place, which the pre-push hook uses to share the checkout's.
+pins_cache :: proc(root: string) -> string {
 	if value, found := os.lookup_env("AWS_TASKS_CACHE", context.allocator); found && value != "" {
 		return value
 	}
-	home, _ := os.lookup_env("HOME", context.allocator)
-	return fmt.aprintf("%s/.cache/aws-tasks", home)
+	return fmt.aprintf("%s/build/shared", root)
 }
 
-// The directory name of the collection a lock describes: 16 hex digits of its SHA-256.
+// The directory name of the collection a lock describes: its SHA-256.
 pins_key :: proc(lock: []u8) -> string {
 	sum: [32]u8
 	hash.hash(.SHA256, lock, sum[:])
-	return string(hex.encode(sum[:8]))
+	return string(hex.encode(sum[:]))
 }
 
 // A source git can fetch without reading it as an option, and a full commit id.
@@ -301,14 +301,14 @@ pin_install :: proc(pin: Pin, tree, target: string) -> bool {
 
 // The collection that holds exactly the pins of .krs/packages.json, fetched and
 // checked against their hashes the first time a lock is seen and kept in
-// pins_cache() after that.
+// pins_cache(root) after that.
 pinned_collection :: proc(root: string, cache := "") -> (path: string, ok: bool) {
 	lock, read_error := os.read_entire_file(fmt.aprintf("%s/.krs/packages.json", root), context.allocator)
 	if read_error != nil {
 		return "", false
 	}
 	pins := pins_read(root) or_return
-	cache := cache if cache != "" else pins_cache()
+	cache := cache if cache != "" else pins_cache(root)
 	path = fmt.aprintf("%s/%s", cache, pins_key(lock))
 	if os.is_directory(path) {
 		return path, true
@@ -394,4 +394,18 @@ deps_command :: proc(arguments: []string) -> int {
 		}
 	}
 	return 1 if strict && len(problems) > 0 else 0
+}
+
+// Fetches the pinned collection of this lock, or does nothing when it is there.
+deps_install_command :: proc(arguments: []string) -> int {
+	if len(arguments) > 0 {
+		fail("unknown option: %s", arguments[0])
+		return 64
+	}
+	path, ok := pinned_collection(root_directory())
+	if !ok {
+		return fail("cannot prepare the pinned dependencies")
+	}
+	fmt.printf("deps: the pinned collection is %s\n", path)
+	return 0
 }

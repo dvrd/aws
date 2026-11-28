@@ -15,7 +15,7 @@ AWS_Qualification_Fault :: struct {
 }
 aws_fault_get :: proc(
 	_: string,
-	headers: []string,
+	headers: []aws.HTTP_Header,
 	_: i64,
 	_: int,
 	allocator: mem.Allocator,
@@ -28,7 +28,7 @@ aws_fault_get :: proc(
 	fault.reads += 1
 	signed := false
 	for header in headers {
-		if strings.has_prefix(header, "Authorization: AWS4-HMAC-SHA256 ") {
+		if header.name == "Authorization" && strings.has_prefix(header.value, "AWS4-HMAC-SHA256 ") {
 			signed = true
 		}
 	}

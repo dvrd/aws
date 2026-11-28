@@ -68,9 +68,9 @@ ses_validation: SES_Validation
 
 ses_validation_http :: proc(request: HTTP_Request) -> ([]u8, HTTP_Result) {
 	ses_validation.calls += 1
-	for line in request.headers {
-		if strings.has_prefix(line, "x-amz-security-token: ") {
-			ses_validation.token = strings.clone(line[len("x-amz-security-token: "):], context.temp_allocator)
+	for header in request.headers {
+		if header.name == "x-amz-security-token" {
+			ses_validation.token = strings.clone(header.value, context.temp_allocator)
 		}
 	}
 	return transmute([]u8)string(`{"MessageId":"m"}`), {status = 200, ok = true, transport_ok = true}
@@ -159,10 +159,11 @@ ses_keeps_the_same_shared_sigv4_owner_with_its_service_scope :: proc(t: ^testing
 		transmute([]u8)string(`{"fixture":true}`),
 	)
 	testing.expect_value(t, len(headers), 3)
+	testing.expect_value(t, headers[2].name, "Authorization")
 	testing.expect_value(
 		t,
-		headers[2],
-		"Authorization: AWS4-HMAC-SHA256 Credential=AKIAIOSFODNN7EXAMPLE/20130524/us-east-1/ses/aws4_request, SignedHeaders=content-type;host;x-amz-date, Signature=e99a4c5a7187beeb1818b101c484bbee3869e6b24eac0d093e2111c1a4ce0153",
+		headers[2].value,
+		"AWS4-HMAC-SHA256 Credential=AKIAIOSFODNN7EXAMPLE/20130524/us-east-1/ses/aws4_request, SignedHeaders=content-type;host;x-amz-date, Signature=e99a4c5a7187beeb1818b101c484bbee3869e6b24eac0d093e2111c1a4ce0153",
 	)
 }
 
@@ -176,9 +177,9 @@ ses_hardening: SES_Hardening
 ses_hardening_mutex: sync.Mutex
 
 ses_hardening_http :: proc(request: HTTP_Request) -> ([]u8, HTTP_Result) {
-	for line in request.headers {
-		if strings.has_prefix(line, "x-amz-date: ") {
-			ses_hardening.date = strings.clone(line[len("x-amz-date: "):], context.temp_allocator)
+	for header in request.headers {
+		if header.name == "x-amz-date" {
+			ses_hardening.date = strings.clone(header.value, context.temp_allocator)
 		}
 	}
 	return transmute([]u8)string(`{"MessageId":"fixture-message"}`), {status = ses_hardening.status, ok = ses_hardening.status == 200, transport_ok = true}

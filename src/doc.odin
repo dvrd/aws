@@ -44,7 +44,8 @@ Allocators and lifetimes
   - aws_credentials returns strings in context.temp_allocator. They are not
     wiped and live until the caller resets the allocator.
   - The builders return an S3_Request whose url and headers borrow
-    context.temp_allocator and whose body borrows the caller's bytes. Hand it to
+    context.temp_allocator and whose body borrows the caller's bytes. Each
+    header is a name and a value, and an empty value is sent. Hand it to
     a transport that copies it before either is released. The signature is
     bound to the signing time: build a new request for a late retry.
   - s3_get's body uses the allocator it is given and belongs to the caller.

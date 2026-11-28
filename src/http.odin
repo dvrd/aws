@@ -11,11 +11,16 @@ import "shared:surf"
 // use Surf; implementations must preserve its bounded response/trust contract.
 HTTP_Execute :: proc(request: HTTP_Request) -> ([]u8, HTTP_Result)
 
+// A request header. An empty value is sent.
+HTTP_Header :: struct {
+	name, value: string,
+}
+
 // One buffered request. Optional upload_file streams upload_size bytes instead of body.
 HTTP_Request :: struct {
 	method, url: string,
 	body:        []u8,
-	headers:     []string,
+	headers:     []HTTP_Header,
 	ca_file:     string,
 	allow_http:  bool,
 	timeout_ms:  i64,
@@ -56,21 +61,9 @@ http_execute_default :: proc(request: HTTP_Request) -> ([]u8, HTTP_Result) {
 	if !known {
 		return nil, {error = http_refused(.Invalid_Method)}
 	}
-	fields, allocation := make([]surf.Header, len(request.headers), context.temp_allocator)
-	if allocation != nil {
-		return nil, {error = http_allocation_error(allocation)}
-	}
-	count := 0
-	for header in request.headers {
-		name, value, suppress, present := http_header_line(header)
-		if !present || suppress {
-			continue
-		}
-		if !async.http_header_name_valid(name) || !async.http_header_value_valid(value) {
-			return nil, {error = http_refused(.Invalid_Header)}
-		}
-		fields[count] = {name = name, value = value}
-		count += 1
+	fields, wire_error := http_headers_wire(request.headers)
+	if wire_error.kind != .None {
+		return nil, {error = wire_error}
 	}
 	// Only PUT and POST carry the body, and an upload file replaces it.
 	payload := request.body
@@ -104,7 +97,7 @@ http_execute_default :: proc(request: HTTP_Request) -> ([]u8, HTTP_Result) {
 	call := surf.Request {
 		method  = method,
 		url     = target,
-		headers = fields[:count],
+		headers = fields,
 		body    = payload,
 	}
 	response: surf.Response
@@ -144,7 +137,7 @@ http_execute_default :: proc(request: HTTP_Request) -> ([]u8, HTTP_Result) {
 }
 
 // The checks made before anything else: URL and scheme, method token, timeout
-// and upload size, and header lines free of CR, LF and NUL.
+// and upload size, and header names and values free of CR, LF and NUL.
 http_request_validate :: proc(request: HTTP_Request) -> surf.HTTP_Error {
 	parsed, parse_error := async.http_url_parse(request.url)
 	if parse_error.kind != .None {
@@ -160,11 +153,29 @@ http_request_validate :: proc(request: HTTP_Request) -> surf.HTTP_Error {
 		return http_refused(.Invalid_Config)
 	}
 	for header in request.headers {
-		if strings.contains_any(header, "\r\n\x00") {
+		if strings.contains_any(header.name, "\r\n\x00") || strings.contains_any(header.value, "\r\n\x00") {
 			return http_refused(.Invalid_Header)
 		}
 	}
 	return {}
+}
+
+// Copies headers into surf's type after the name and value checks. An empty
+// value is kept, and a value that passes is copied unchanged.
+@(private)
+http_headers_wire :: proc(headers: []HTTP_Header) -> (fields: []surf.Header, error: surf.HTTP_Error) {
+	allocated, allocation := make([]surf.Header, len(headers), context.temp_allocator)
+	if allocation != nil {
+		return nil, http_allocation_error(allocation)
+	}
+	fields = allocated
+	for header, i in headers {
+		if !async.http_header_name_valid(header.name) || !async.http_header_value_valid(header.value) {
+			return nil, http_refused(.Invalid_Header)
+		}
+		fields[i] = {name = header.name, value = header.value}
+	}
+	return fields, {}
 }
 
 http_refused :: proc(kind: surf.HTTP_Error_Kind) -> surf.HTTP_Error {
@@ -193,18 +204,4 @@ http_method :: proc(method: string) -> (surf.Method, bool) {
 		return .OPTIONS, true
 	}
 	return {}, false
-}
-
-// curl's header syntax: "Name: value" sends a field, "Name:" suppresses it,
-// "Name;" sends it empty, and a line with neither is ignored.
-http_header_line :: proc(header: string) -> (name, value: string, suppress, present: bool) {
-	if colon := strings.index_byte(header, ':'); colon >= 0 {
-		value = strings.trim(header[colon + 1:], " \t")
-		return header[:colon], value, value == "", true
-	}
-	semi := strings.index_byte(header, ';')
-	if semi < 0 {
-		return
-	}
-	return header[:semi], "", false, true
 }

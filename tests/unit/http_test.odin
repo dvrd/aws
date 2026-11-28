@@ -3,7 +3,7 @@ package aws
 import network_client "shared:surf"
 import "core:testing"
 
-// Unit tests of src/http.odin: the default executor and header lines.
+// Unit tests of src/http.odin: the default executor and header fields.
 
 // Requests http_execute_default refuses before anything is dialed.
 @(test)
@@ -19,8 +19,8 @@ http_execute_default_refuses_before_dialing :: proc(t: ^testing.T) {
 		{{method = "GET", url = "https://127.0.0.1:9/", timeout_ms = 0}, .Invalid_Config},
 		{{method = "GET", url = "https://127.0.0.1:9/", timeout_ms = 120001}, .Invalid_Config},
 		{{method = "PUT", url = "https://127.0.0.1:9/", timeout_ms = 1000, upload_size = -1}, .Invalid_Config},
-		{{method = "GET", url = "https://127.0.0.1:9/", timeout_ms = 1000, headers = {"X-A: 1\r\n"}}, .Invalid_Header},
-		{{method = "GET", url = "https://127.0.0.1:9/", timeout_ms = 1000, headers = {"X A: 1"}}, .Invalid_Header},
+		{{method = "GET", url = "https://127.0.0.1:9/", timeout_ms = 1000, headers = {{name = "X-A", value = "1\r\n"}}}, .Invalid_Header},
+		{{method = "GET", url = "https://127.0.0.1:9/", timeout_ms = 1000, headers = {{name = "X A", value = "1"}}}, .Invalid_Header},
 	}
 
 	for c in cases {
@@ -40,19 +40,26 @@ http_execute_default_refuses_before_dialing :: proc(t: ^testing.T) {
 	testing.expect_value(t, missing.error.write_effect, network_client.HTTP_Write_Effect.Not_Sent)
 }
 
-// curl's header lines: "Name: value" sends, "Name:" suppresses, "Name;" sends
-// empty, anything else is ignored.
+// A colon, surrounding spaces and an empty value reach the transport unchanged.
+// An empty value used to be suppressed.
 @(test)
-http_header_lines_follow_curl :: proc(t: ^testing.T) {
-	name, value, suppress, present := http_header_line("X-Trace:  a b \t")
-	testing.expect(t, name == "X-Trace" && value == "a b" && !suppress && present)
-	name, value, suppress, present = http_header_line("Accept:")
-	testing.expect(t, name == "Accept" && value == "" && suppress && present)
-	name, value, suppress, present = http_header_line("X-Empty;")
-	testing.expect(t, name == "X-Empty" && value == "" && !suppress && present)
-	_, _, _, present = http_header_line("no separator")
-	testing.expect(t, !present)
+http_header_values_reach_the_transport_unchanged :: proc(t: ^testing.T) {
+	headers := []HTTP_Header {
+		{name = "X-Trace", value = "a:b:c"},
+		{name = "X-Pad", value = "  a b \t"},
+		{name = "X-Empty", value = ""},
+	}
+	fields, error := http_headers_wire(headers)
+	testing.expect(t, error.kind == .None)
+	testing.expect_value(t, len(fields), 3)
+	for header, i in headers {
+		testing.expect_value(t, fields[i].name, header.name)
+		testing.expect_value(t, fields[i].value, header.value)
+	}
+}
 
+@(test)
+http_methods_are_the_seven_tokens :: proc(t: ^testing.T) {
 	for token in ([]string{"GET", "POST", "PATCH", "HEAD", "PUT", "DELETE", "OPTIONS"}) {
 		_, known := http_method(token)
 		testing.expect(t, known, token)

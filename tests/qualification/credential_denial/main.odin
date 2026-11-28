@@ -70,7 +70,7 @@ scope_valid :: proc(bucket, region, key: string) -> bool {
 // no redirects, no replay. No XML is kept.
 capture_get :: proc(
 	url: string,
-	headers: []string,
+	headers: []aws.HTTP_Header,
 	timeout_ms: i64,
 	bytes_max: int,
 	allocator: mem.Allocator,

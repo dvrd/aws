@@ -154,7 +154,8 @@ ses_requests_match_the_reference_implementation :: proc(t: ^testing.T) {
 			transmute([]u8)payload,
 		)
 		authorization := headers[len(headers) - 1]
-		testing.expect(t, strings.has_prefix(authorization, "Authorization: "))
-		testing.expect_value(t, s3_request_signature(authorization), item.signature)
+		testing.expect_value(t, authorization.name, "Authorization")
+		testing.expect(t, strings.has_prefix(authorization.value, "AWS4-HMAC-SHA256 "))
+		testing.expect_value(t, s3_request_signature(authorization.value), item.signature)
 	}
 }

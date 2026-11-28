@@ -13,7 +13,7 @@ Observed_Fixture :: struct {
 }
 observed_fixture_get :: proc(
 	url: string,
-	headers: []string,
+	headers: []aws.HTTP_Header,
 	timeout: i64,
 	bound: int,
 	allocator: mem.Allocator,
@@ -35,8 +35,8 @@ observed_fixture_get :: proc(
 		found := false
 
 		for header in headers {
-			if strings.has_prefix(header, "x-amz-security-token: ") {
-				found = header[len("x-amz-security-token: "):] == s.token
+			if header.name == "x-amz-security-token" {
+				found = header.value == s.token
 			}
 		}
 

@@ -945,7 +945,7 @@ credential_fetch_ec2 :: proc(
 		resolver.execute,
 		"PUT",
 		"http://169.254.169.254/latest/api/token",
-		{"X-aws-ec2-metadata-token-ttl-seconds: 60"},
+		{{name = "X-aws-ec2-metadata-token-ttl-seconds", value = "60"}},
 	)
 	token := string(reply)
 	defer credential_reply_wipe(resolver.execute, reply)
@@ -957,8 +957,7 @@ credential_fetch_ec2 :: proc(
 		return nil, {kind = .Unavailable, source = .EC2}
 	}
 
-	token_header := fmt.tprintf("X-aws-ec2-metadata-token: %s", token)
-	defer credential_wipe_text(token_header)
+	token_header := HTTP_Header{name = "X-aws-ec2-metadata-token", value = token}
 	role, role_ok := credential_metadata_call(
 		resolver.execute,
 		"GET",
@@ -989,7 +988,7 @@ credential_fetch_document :: proc(
 	resolver: Credential_Resolver,
 	source: Credential_Source,
 	url: string,
-	headers: []string,
+	headers: []HTTP_Header,
 ) -> (
 	snap: ^Credential_Snapshot,
 	error: Credential_Error,
@@ -1048,7 +1047,7 @@ credential_fetch_document :: proc(
 credential_metadata_call :: proc(
 	execute: HTTP_Execute,
 	method, url: string,
-	headers: []string,
+	headers: []HTTP_Header,
 ) -> (
 	[]byte,
 	bool,

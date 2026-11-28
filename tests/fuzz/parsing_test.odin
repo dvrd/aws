@@ -6,7 +6,7 @@ import "core:strings"
 import "core:testing"
 
 // Fuzzing of every check that reads text from outside: expiry instants,
-// endpoints, keys, metadata paths and URLs, header lines, credentials and
+// endpoints, keys, metadata paths and URLs, header values, credentials and
 // credentials files.
 @(test)
 fuzz_text_checks_accept_only_what_they_promise :: proc(t: ^testing.T) {
@@ -60,13 +60,15 @@ fuzz_text_checks_accept_only_what_they_promise :: proc(t: ^testing.T) {
 			testing.expectf(t, strings.has_prefix(url, "http://169.254.170.2/") || strings.has_prefix(url, "http://169.254.169.254/latest/"), "%q", url)
 		}
 
-		// Whatever a header line holds, splitting it neither fails nor invents text.
-		line := fuzz_text(&fuzz, 24, "Name: value\r\n\x00:")
-		fields: [2]S3_Header
-		count, split := s3_header_fields({line, "Expect:"}, fields[:])
-		if split && count == 1 {
+		// A value the validator accepts reaches the transport byte for byte.
+		value := fuzz_text(&fuzz, 24, "Name: value\t :")
+		header := HTTP_Header{name = "X-Trace", value = value}
+		fields, wire_error := http_headers_wire({header})
+		if wire_error.kind == .None {
 			accepted[5] += 1
-			testing.expectf(t, fields[0].name != "" && fields[0].value != "" && strings.contains(line, fields[0].value), "%q", line)
+			testing.expectf(t, len(fields) == 1 && fields[0].name == header.name && fields[0].value == value, "%q", value)
+		} else {
+			testing.expect(t, wire_error.kind == .Invalid_Header, "a rejected header is invalid")
 		}
 
 		credentials := AWS_Credentials{fuzz_text(&fuzz, 12, "AKIA\t\x7f"), fuzz_text(&fuzz, 12, "secret\x01"), fuzz_text(&fuzz, 12, "token\r")}

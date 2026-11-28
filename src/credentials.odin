@@ -287,6 +287,7 @@ credential_cache_destroy :: proc(cache: ^Credential_Cache) -> Credential_Error {
 	}
 
 	snap := cache.snapshot
+	assert(snap == nil || snap.readers == 0, "no lease is live but the snapshot has readers")
 	cache.snapshot = nil
 	cache.closed = true
 	sync.mutex_unlock(&cache.mutex)
@@ -580,11 +581,10 @@ credential_lease_release :: proc(cache: ^Credential_Cache, lease: ^Credential_Le
 		return
 	}
 
+	// live_readers counts the leases of every snapshot of this cache.
+	assert(cache.live_readers >= snap.readers, "the cache counts fewer leases than one snapshot holds")
 	snap.readers -= 1
-
-	if cache.live_readers > 0 {
-		cache.live_readers -= 1
-	}
+	cache.live_readers -= 1
 
 	if snap.retired && snap.readers == 0 {
 		credential_snapshot_erase(cache, snap)
@@ -767,6 +767,7 @@ credential_lease_borrow_locked :: proc(cache: ^Credential_Cache) -> (lease: Cred
 	}
 	lease = credential_snapshot_borrow(cache.snapshot)
 	cache.live_readers += 1
+	assert(cache.live_readers >= cache.snapshot.readers)
 	return lease, true
 }
 
@@ -789,6 +790,7 @@ credential_snapshot_erase :: proc(cache: ^Credential_Cache, snap: ^Credential_Sn
 		return
 	}
 
+	assert(snap.readers == 0, "a snapshot is erased while a lease still reads it")
 	allocator := context.allocator
 
 	if cache != nil {
@@ -1380,6 +1382,11 @@ HTTP_Result :: struct {
 
 // The largest response body http_execute_default returns.
 HTTP_RESPONSE_LIMIT :: 64 * 1024
+// The longest timeout an HTTP_Request may ask for.
+@(private)
+HTTP_TIMEOUT_MAX_MS :: 120000
+// One resolution reads a profile and three metadata replies, and decodes a document.
+#assert(CREDENTIAL_SCRATCH_BYTES >= 5 * HTTP_RESPONSE_LIMIT)
 
 // Default HTTP_Execute, over surf.execute. No redirects or proxies. The response
 // body is returned in context.temp_allocator, at most HTTP_RESPONSE_LIMIT bytes.
@@ -1500,7 +1507,7 @@ http_request_validate :: proc(request: HTTP_Request) -> surf.HTTP_Error {
 	if !async.http_header_name_valid(request.method) {
 		return http_refused(.Invalid_Method)
 	}
-	if request.timeout_ms <= 0 || request.timeout_ms > 120000 || request.upload_size < 0 {
+	if request.timeout_ms <= 0 || request.timeout_ms > HTTP_TIMEOUT_MAX_MS || request.upload_size < 0 {
 		return http_refused(.Invalid_Config)
 	}
 	for header in request.headers {

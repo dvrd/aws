@@ -196,6 +196,8 @@ region_char_valid :: proc(ch: rune) -> bool {
 S3_REQUEST_TIMEOUT_MS :: 15000
 @(private)
 S3_REQUEST_TIMEOUT_MAX_MS :: 120000
+#assert(S3_REQUEST_TIMEOUT_MS <= S3_REQUEST_TIMEOUT_MAX_MS)
+#assert(S3_REQUEST_TIMEOUT_MAX_MS <= HTTP_TIMEOUT_MAX_MS)
 
 @(private)
 s3_request_timeout :: proc(body_size: i64, file: bool) -> i64 {
@@ -416,6 +418,8 @@ s3_object_sign :: proc(
 		stamp,
 		content_type,
 	) or_return
+	// Growth would have moved the buffer under host, path and the header lines.
+	assert(strings.builder_len(builder) <= size, "s3_object_sign wrote more than it reserved")
 	return strings.to_string(builder)[:path_end], headers, true
 }
 
@@ -740,6 +744,8 @@ s3_download_url :: proc(
 	)
 	strings.write_string(&builder, "&X-Amz-Signature=")
 	strings.write_bytes(&builder, signature[:])
+	// Growth would have moved the buffer under the host, path and query that were signed.
+	assert(strings.builder_len(builder) <= size, "s3_download_url wrote more than it reserved")
 	return strings.to_string(builder), true
 }
 
@@ -859,6 +865,7 @@ s3_timestamp_write :: proc(buffer: []u8, now: time.Time) -> string {
 
 S3_GET_BYTES_MAX :: 64 * 1024 * 1024 // Surf's response body ceiling
 S3_GET_TIMEOUT_MS :: 120000
+#assert(S3_GET_TIMEOUT_MS <= HTTP_TIMEOUT_MAX_MS)
 S3_GET_HEADERS_MAX :: 8
 
 @(private)

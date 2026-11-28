@@ -37,10 +37,8 @@ sigv4_sign :: proc(secret: string, input: Sigv4_Input, signature: ^[64]u8) {
 	if len(input.stamp) < 8 {
 		return
 	}
-	when ODIN_DEBUG {
-		for i in 1 ..< len(input.headers) {
-			assert(input.headers[i - 1].name < input.headers[i].name, "SigV4 headers must be sorted by name")
-		}
+	for i in 1 ..< len(input.headers) {
+		assert(input.headers[i - 1].name < input.headers[i].name, "SigV4 headers must be sorted by name")
 	}
 
 	hasher: hash.Context

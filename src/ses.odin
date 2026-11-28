@@ -182,6 +182,8 @@ ses_headers :: proc(region: string, credentials: AWS_Credentials, host, stamp: s
 	}
 	sigv4_authorization_write(&builder, credentials.access_key, stamp, region, "ses", signed, &signature)
 	ends[count - 1] = strings.builder_len(builder)
+	// Growth would have moved the buffer; the lines below are cut from it.
+	assert(strings.builder_len(builder) <= size, "ses_headers wrote more than it reserved")
 
 	text := strings.to_string(builder)
 	headers[0] = "Content-Type: application/json"

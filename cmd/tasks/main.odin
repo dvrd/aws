@@ -29,6 +29,12 @@ COMMANDS := [?]Command {
 		"test [--shared DIR] [--package DIR] [-- Odin flags]",
 		"Stage the checkout and run the Odin test suites.",
 	},
+	{
+		"fuzz",
+		fuzz_command,
+		"fuzz [--seed N] [--rounds M]",
+		"Run the fuzz suite. With no seed, one is taken from the clock and printed.",
+	},
 	{"layout", layout_command, "layout", "Check that every source file has a unit test file of the same name."},
 	{"signatures", signatures_command, "signatures", "Check the SigV4 reference signatures by recomputing them with OpenSSL."},
 	{"consumer", consumer_command, "consumer", "Build and run a consumer that vendors the library."},

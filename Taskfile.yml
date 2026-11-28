@@ -70,6 +70,15 @@ tasks:
     cmds:
       - build/tasks test {{.CLI_ARGS}}
 
+  fuzz:
+    desc: Run the fuzz suite with a printed seed
+    summary: |
+      task fuzz
+      task fuzz -- --seed 1 --rounds 10000
+    deps: [tasks]
+    cmds:
+      - build/tasks fuzz {{.CLI_ARGS}}
+
   test:signatures:
     desc: Check the SigV4 reference signatures by recomputing them with OpenSSL
     deps: [tasks]

@@ -31,6 +31,7 @@ Run `task --list` for the current set.
 - `task hooks:install`: run `task check` on each pushed commit (sets `core.hooksPath`).
 - `task build`: type-check the library with vet and warnings as errors.
 - `task test`: run the Odin suites. The fast loop is `task test -- --package unit`; `-- --package unit/tasks` runs the task runner's tests; `task test -- -- -define:ODIN_TEST_NAMES=aws.<test_name>` runs one test.
+- `task fuzz`: run the fuzz suite. With no `--seed`, the seed comes from the clock and is printed first. `--rounds` replaces each test's own count. A failure prints `reproduce: task fuzz -- --seed N`.
 - `task test:layout`: check the test layout rule only.
 - `task test:signatures`: recompute the reference SigV4 signatures with OpenSSL.
 - `task test:consumer`: build and run a consumer that vendors the library.

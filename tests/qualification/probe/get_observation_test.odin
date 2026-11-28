@@ -99,7 +99,7 @@ missing_bucket_is_not_qualification_absence_or_permission_to_write :: proc(t: ^t
 		defer delete(s.url)
 		result := observed_fixture_probe(&s, action)
 		testing.expect(t, !result.ok && result.object == .Unverified && result.reason == .Read_Failed)
-		testing.expect_value(t, result.s3_kind, aws.S3_Get_Error.Not_Found)
+		testing.expect_value(t, result.s3_kind, aws.S3_Error.Not_Found)
 		testing.expect_value(t, result.read_status, 404)
 		testing.expect_value(t, result.read_error_code, S3_Observed_Code.NoSuchBucket)
 		testing.expect(t, s.gets == 1 && s.writes == 0)

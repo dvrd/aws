@@ -444,7 +444,7 @@ s3_request_builders_sign_exactly_what_the_blocking_calls_send :: proc(t: ^testin
 		case "GET":
 			request, built = s3_get_request(config, credentials, S3_REQUEST_FIXTURE_KEY, now)
 			_, failure := s3_get(config, credentials, S3_REQUEST_FIXTURE_KEY, 8, now, http_execute = s3_sent_get)
-			testing.expect_value(t, failure, S3_Get_Error.None)
+			testing.expect_value(t, failure, S3_Error.None)
 		}
 		testing.expect(t, built, item.method)
 		testing.expect_value(t, request.method, item.method)
@@ -539,7 +539,7 @@ S3_Get_Fixture :: struct {
 	t:                        ^testing.T,
 	calls, status, body_size: int,
 	limit:                    int,
-	error:                    S3_Get_Error,
+	error:                    S3_Error,
 	signed:                   bool,
 }
 
@@ -654,7 +654,7 @@ s3_get_maps_status_and_releases_every_failed_body :: proc(t: ^testing.T) {
 
 	cases := []struct {
 		status: int,
-		error:  S3_Get_Error,
+		error:  S3_Error,
 	} {
 		{0, .Unavailable},
 		{301, .Rejected},
@@ -855,7 +855,7 @@ s3_observer_counts_a_missing_object_as_an_answer :: proc(t: ^testing.T) {
 	}
 	cases := []struct {
 		status:   int,
-		error:    S3_Get_Error,
+		error:    S3_Error,
 		failures: int,
 	}{{200, .None, 0}, {404, .Not_Found, 0}, {403, .Rejected, 1}, {503, .Unavailable, 2}}
 	for item, index in cases {
@@ -876,7 +876,7 @@ s3_observer_counts_a_missing_object_as_an_answer :: proc(t: ^testing.T) {
 	}
 
 	_, e := s3_get(config, credentials, "", 8, allocator = context.allocator, http_execute = s3_get_fixture_execute)
-	testing.expect_value(t, e, S3_Get_Error.Invalid_Input)
+	testing.expect_value(t, e, S3_Error.Invalid_Input)
 	testing.expect_value(t, s3_observer_record.calls, len(cases))
 
 	// A 404 whose body exceeded bytes_max is still an answer, not a failure.
@@ -894,7 +894,7 @@ s3_observer_counts_a_missing_object_as_an_answer :: proc(t: ^testing.T) {
 	)
 	fixture.error = .None
 	testing.expect(t, body == nil)
-	testing.expect_value(t, e2, S3_Get_Error.Not_Found)
+	testing.expect_value(t, e2, S3_Error.Not_Found)
 	testing.expect_value(t, s3_observer_record.calls, len(cases) + 1)
 	testing.expect_value(t, s3_observer_record.failures, failures)
 }
@@ -931,7 +931,7 @@ s3_get_passes_ca_file_to_the_executor :: proc(t: ^testing.T) {
 	config.ca_file = "private-ca.pem"
 	s3_sent = {}
 	_, injected := s3_get(config, S3_REQUEST_FIXTURE_CREDENTIALS, "key", 8, http_execute = s3_sent_get)
-	testing.expect_value(t, injected, S3_Get_Error.None)
+	testing.expect_value(t, injected, S3_Error.None)
 	testing.expect_value(t, s3_sent.method, "GET")
 	testing.expect_value(t, s3_sent.ca_file, "private-ca.pem")
 }

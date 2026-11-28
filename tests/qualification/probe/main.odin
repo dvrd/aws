@@ -48,7 +48,7 @@ Result :: struct {
 	reason:                                Reason,
 	object:                                Object,
 	credential_kind:                       aws.Credential_Error_Kind,
-	s3_kind:                               aws.S3_Get_Error,
+	s3_kind:                               aws.S3_Error,
 	ses_kind:                              aws.SES_Error,
 	put_effect, delete_effect, ses_effect: surf.HTTP_Write_Effect,
 	mutation_status, read_status:          int,

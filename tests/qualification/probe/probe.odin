@@ -104,7 +104,7 @@ object_read :: proc(
 ) -> Result {
 	result := result_start()
 	body: []u8
-	error: aws.S3_Get_Error
+	error: aws.S3_Error
 	capture := S3_Read_Observation {
 		execute = executors.get,
 		data    = context.user_ptr,

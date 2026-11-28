@@ -824,9 +824,6 @@ S3_Error :: enum u8 {
 	Unavailable, // no answer, a timeout, 408/429/5xx: retry later
 }
 
-// The name s3_get has always used.
-S3_Get_Error :: S3_Error
-
 // The error for an HTTP status S3 answered with; 0 means no answer arrived.
 s3_status_error :: proc(status: int) -> S3_Error {
 	switch {
@@ -911,7 +908,7 @@ s3_get :: proc(
 	http_execute: HTTP_Execute = http_execute_default,
 ) -> (
 	[]u8,
-	S3_Get_Error,
+	S3_Error,
 ) {
 	if http_execute == nil ||
 	   !s3_input_valid(config, credentials, key) ||

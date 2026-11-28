@@ -77,7 +77,7 @@ aws_qualification_read_denial_credential_style_and_throttle_stop_before_any_writ
 
 			result := aws_fault_probe(&fault, action)
 			testing.expect(t, !result.ok && result.reason == .Read_Failed && result.object == .Unverified)
-			testing.expect_value(t, result.s3_kind, status >= 429 ? aws.S3_Get_Error.Unavailable : .Rejected)
+			testing.expect_value(t, result.s3_kind, status >= 429 ? aws.S3_Error.Unavailable : .Rejected)
 			testing.expect_value(t, fault.reads, 1)
 			testing.expect_value(t, fault.writes, 0)
 			testing.expect_value(t, result.put_effect, .Not_Sent)

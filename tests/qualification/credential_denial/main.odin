@@ -19,7 +19,7 @@ Result :: struct {
 	http_denied:                        bool,
 	reason:                             Reason,
 	http_status, native_executor_calls: int,
-	s3_kind:                            aws.S3_Get_Error,
+	s3_kind:                            aws.S3_Error,
 }
 Capture :: struct {
 	status, calls: int,
@@ -80,7 +80,7 @@ capture_get :: proc(request: aws.HTTP_Request) -> ([]u8, aws.HTTP_Result) {
 	capture.status = result.status
 	return body, result
 }
-result_of :: proc(capture: Capture, error: aws.S3_Get_Error) -> Result {
+result_of :: proc(capture: Capture, error: aws.S3_Error) -> Result {
 	result := Result {
 		schema                = 1,
 		http_status           = capture.status,

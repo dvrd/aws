@@ -77,36 +77,59 @@ load_s3_config :: proc() -> S3_Config {
 	return config
 }
 
-s3_config_error :: proc(config: S3_Config) -> string {
+// Why a configuration cannot sign a request. Not_Configured is an empty bucket:
+// S3 is not in use, and the string wrapper reports it as no error.
+S3_Config_Error :: enum {
+	None,
+	Not_Configured,
+	Bucket_Or_Region_Missing,
+	Invalid_Bucket,
+	Invalid_Region,
+	Invalid_Endpoint,
+}
+
+s3_config_check :: proc(config: S3_Config) -> S3_Config_Error {
 	if config.bucket == "" {
-		return ""
+		return .Not_Configured
 	}
-
 	if len(config.bucket) < 3 || len(config.bucket) > 63 || config.region == "" {
-		return "S3 requires AWS_S3_BUCKET and AWS_REGION"
+		return .Bucket_Or_Region_Missing
 	}
-
 	for ch in config.bucket {
 		if !is_lower(ch) && !is_digit(ch) && ch != '-' && ch != '.' {
-			return "Invalid S3 bucket name"
+			return .Invalid_Bucket
 		}
 	}
-
 	for ch in config.region {
 		if !region_char_valid(ch) {
-			return "Invalid AWS region"
+			return .Invalid_Region
 		}
 	}
-
 	if config.endpoint != "" {
-		if !strings.has_prefix(config.endpoint, "https://") || len(config.endpoint) <= 8 {
-			return "S3 endpoint must be an HTTPS origin"
-		}
-		if !s3_endpoint_authority_valid(config.endpoint[8:]) {
-			return "S3 endpoint must be an HTTPS origin"
+		if !strings.has_prefix(config.endpoint, "https://") ||
+		   len(config.endpoint) <= 8 ||
+		   !s3_endpoint_authority_valid(config.endpoint[8:]) {
+			return .Invalid_Endpoint
 		}
 	}
+	return .None
+}
 
+// The English form of s3_config_check, kept for callers that match these strings.
+// New code uses s3_config_check. This wrapper will be removed once those callers move.
+s3_config_error :: proc(config: S3_Config) -> string {
+	switch s3_config_check(config) {
+	case .None, .Not_Configured:
+		return ""
+	case .Bucket_Or_Region_Missing:
+		return "S3 requires AWS_S3_BUCKET and AWS_REGION"
+	case .Invalid_Bucket:
+		return "Invalid S3 bucket name"
+	case .Invalid_Region:
+		return "Invalid AWS region"
+	case .Invalid_Endpoint:
+		return "S3 endpoint must be an HTTPS origin"
+	}
 	return ""
 }
 
@@ -409,7 +432,7 @@ s3_object_sign :: proc(
 // The checks every signed S3 request makes before anything is built.
 @(private)
 s3_input_valid :: proc(config: S3_Config, credentials: AWS_Credentials, key: string) -> bool {
-	return aws_credentials_valid(credentials) && s3_config_error(config) == "" && config.bucket != "" && key != ""
+	return aws_credentials_valid(credentials) && s3_config_check(config) == .None && key != ""
 }
 
 // One signed request for a transport the caller owns; building it does no I/O. headers hold

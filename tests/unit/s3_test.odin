@@ -1050,6 +1050,26 @@ s3_validation_http :: proc(request: HTTP_Request) -> ([]u8, HTTP_Result) {
 }
 
 @(test)
+s3_config_check_names_each_configuration_failure :: proc(t: ^testing.T) {
+	cases := []struct {
+		config:  S3_Config,
+		error:   S3_Config_Error,
+		text:    string,
+	} {
+		{{bucket = "examplebucket", region = "us-east-1"}, .None, ""},
+		{{bucket = ""}, .Not_Configured, ""},
+		{{bucket = "ab", region = "us-east-1"}, .Bucket_Or_Region_Missing, "S3 requires AWS_S3_BUCKET and AWS_REGION"},
+		{{bucket = "Abc", region = "us-east-1"}, .Invalid_Bucket, "Invalid S3 bucket name"},
+		{{bucket = "abc", region = "US-EAST-1"}, .Invalid_Region, "Invalid AWS region"},
+		{{bucket = "abc", region = "us-east-1", endpoint = "http://example.com"}, .Invalid_Endpoint, "S3 endpoint must be an HTTPS origin"},
+	}
+	for item in cases {
+		testing.expect_value(t, s3_config_check(item.config), item.error)
+		testing.expect_value(t, s3_config_error(item.config), item.text)
+	}
+}
+
+@(test)
 s3_config_refuses_buckets_and_regions_that_would_change_the_host :: proc(t: ^testing.T) {
 	sync.mutex_lock(&aws_test_http_mutex)
 	defer sync.mutex_unlock(&aws_test_http_mutex)

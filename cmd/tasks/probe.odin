@@ -35,7 +35,7 @@ probe_command :: proc(arguments: []string) -> int {
 		"-warnings-as-errors",
 		fmt.aprintf("-out:%s", output),
 	}
-	if code := run(command, timeout = BUILD_TIMEOUT); code != 0 {
+	if code := run(command, timeout = task_timeout(BUILD_TIMEOUT)); code != 0 {
 		return code
 	}
 	fmt.println(output)

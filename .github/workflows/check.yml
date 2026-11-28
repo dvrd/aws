@@ -1,0 +1,148 @@
+name: Check
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: task check (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    env:
+      # LLVM 22 is the backend of the compiler pinned in ODIN_COMMIT.
+      LLVM_MAJOR: "22"
+      # Latest krs release built with that same compiler commit.
+      KRS_REF: v0.3.1
+      KRS_COMMIT: 9c5ea02bf1d86192659fcf3c7fc782f03de45857
+      # Cold runners compile the sanitized suites more slowly than the 120s base.
+      AWS_TASK_TIMEOUT_SCALE: "3"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Install LLVM, task and OpenSSL
+        run: |
+          set -euo pipefail
+          if [ "$(uname -s)" = Darwin ]; then
+            brew install "llvm@${LLVM_MAJOR}" go-task openssl libgit2 pkg-config
+            echo "$(brew --prefix "llvm@${LLVM_MAJOR}")/bin" >> "$GITHUB_PATH"
+          else
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends \
+              ca-certificates curl wget gnupg lsb-release software-properties-common \
+              openssl pkg-config libgit2-dev python3 xz-utils
+            wget -q -O "$RUNNER_TEMP/llvm.sh" https://apt.llvm.org/llvm.sh
+            chmod +x "$RUNNER_TEMP/llvm.sh"
+            sudo "$RUNNER_TEMP/llvm.sh" "${LLVM_MAJOR}"
+            echo "/usr/lib/llvm-${LLVM_MAJOR}/bin" >> "$GITHUB_PATH"
+            sudo sh -c "$(curl --location https://taskfile.dev/install.sh)" -- -b /usr/local/bin
+          fi
+
+      - name: Cache the Odin fork
+        id: odin-cache
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            ${{ runner.temp }}/Odin
+            !${{ runner.temp }}/Odin/shared/kakunou
+          key: odin-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('ODIN_COMMIT') }}
+
+      - name: Build the Odin fork
+        if: steps.odin-cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          sha=$(tr -d '[:space:]' < ODIN_COMMIT)
+          rm -rf "$RUNNER_TEMP/Odin"
+          git init -q "$RUNNER_TEMP/Odin"
+          cd "$RUNNER_TEMP/Odin"
+          git remote add origin https://github.com/dvrd/Odin.git
+          # By SHA: the pinned commit need not stay on a branch tip.
+          git fetch --depth 1 origin "$sha"
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$sha"
+          ./build_odin.sh release
+
+      - name: Add the Odin fork to PATH
+        run: |
+          set -euo pipefail
+          echo "$RUNNER_TEMP/Odin" >> "$GITHUB_PATH"
+          backend=$( "$RUNNER_TEMP/Odin/odin" report | awk -F'LLVM ' '/Backend: LLVM/{print $2}' | cut -d. -f1)
+          test "$backend" = "$LLVM_MAJOR"
+
+      - name: Cache krs
+        id: krs-cache
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ${{ runner.temp }}/krs-install
+          key: krs-${{ runner.os }}-${{ runner.arch }}-${{ env.KRS_COMMIT }}-${{ hashFiles('ODIN_COMMIT') }}
+
+      - name: Build krs
+        if: steps.krs-cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          src="$RUNNER_TEMP/krs-src"
+          rm -rf "$src"
+          git init -q "$src"
+          git -C "$src" remote add origin https://github.com/dvrd/krs.git
+          git -C "$src" fetch --depth 1 origin "$KRS_COMMIT"
+          git -C "$src" checkout --detach FETCH_HEAD
+          test "$(git -C "$src" rev-parse HEAD)" = "$KRS_COMMIT"
+
+          python3 - "$src/.krs/packages.json" <<'PY' > "$RUNNER_TEMP/kakunou.env"
+          import json, sys
+          packages = json.load(open(sys.argv[1]))["packages"]
+          kakunou = next(item for item in packages if item["name"] == "kakunou")
+          print(f"KAK_SOURCE={kakunou['source']}")
+          print(f"KAK_COMMIT={kakunou['commit']}")
+          PY
+          . "$RUNNER_TEMP/kakunou.env"
+
+          kak="$RUNNER_TEMP/kakunou"
+          rm -rf "$kak"
+          git init -q "$kak"
+          git -C "$kak" remote add origin "$KAK_SOURCE"
+          git -C "$kak" fetch --depth 1 origin "$KAK_COMMIT"
+          git -C "$kak" checkout --detach FETCH_HEAD
+          test "$(git -C "$kak" rev-parse HEAD)" = "$KAK_COMMIT"
+          dest="$(odin root)shared/kakunou"
+          rm -rf "$dest"
+          mkdir -p "$dest"
+          cp -R "$kak/src/." "$dest/"
+
+          libdir=$(pkg-config --variable=libdir libgit2)
+          flags="-L\"${libdir}\""
+          if [ "$(uname -s)" != Darwin ]; then
+            flags="$flags -Wl,-rpath,${libdir}"
+          fi
+          mkdir -p "$RUNNER_TEMP/krs-install"
+          odin build "$src/cmd/krs" -out:"$RUNNER_TEMP/krs-install/krs" -o:speed -vet \
+            -define:KRS_VERSION="${KRS_REF}" \
+            "-extra-linker-flags:${flags}"
+          "$RUNNER_TEMP/krs-install/krs" --version
+
+      - name: Add krs to PATH
+        run: echo "$RUNNER_TEMP/krs-install" >> "$GITHUB_PATH"
+
+      - name: Cache the pinned collection
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: build/shared
+          key: deps-${{ hashFiles('.krs/packages.json') }}
+
+      - name: Install the pinned dependencies
+        run: task deps:install
+
+      - name: Check
+        run: task check </dev/null

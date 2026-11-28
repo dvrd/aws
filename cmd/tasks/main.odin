@@ -126,5 +126,5 @@ build_command :: proc(arguments: []string) -> int {
 	append(&command, compiler(), "check", "src", "-no-entry-point", "-vet", VET_PACKAGES, "-warnings-as-errors")
 	append(&command, fmt.aprintf("-collection:shared=%s", shared_source()))
 	append(&command, ..arguments)
-	return run(command[:], timeout = BUILD_TIMEOUT)
+	return run(command[:], timeout = task_timeout(BUILD_TIMEOUT))
 }

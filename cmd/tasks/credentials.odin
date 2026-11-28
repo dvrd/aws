@@ -62,7 +62,7 @@ credentials_command :: proc(arguments: []string) -> int {
 			"-warnings-as-errors",
 			fmt.aprintf("-out:%s", fixture),
 		},
-		timeout = BUILD_TIMEOUT,
+		timeout = task_timeout(BUILD_TIMEOUT),
 	); code != 0 {
 		return code
 	}

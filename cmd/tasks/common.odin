@@ -5,13 +5,49 @@ import "core:crypto/hash"
 import "core:encoding/hex"
 import "core:fmt"
 import "core:os"
+import "core:strconv"
 import "core:strings"
 import "core:sys/posix"
 import "core:time"
 
+// Base deadlines. AWS_TASK_TIMEOUT_SCALE, a positive integer, multiplies both.
 BUILD_TIMEOUT :: 120 * time.Second
 // How long a program the tasks build may run: the native-errors driver, the consumer.
 RUN_TIMEOUT :: 120 * time.Second
+TIMEOUT_SCALE_ENV :: "AWS_TASK_TIMEOUT_SCALE"
+
+// The multiplier in AWS_TASK_TIMEOUT_SCALE. Empty is 1. ok is false when text is
+// not a positive base-10 integer, or when base * scale would overflow.
+timeout_scale_parse :: proc(text: string, base: time.Duration) -> (scale: int, ok: bool) {
+	if text == "" {
+		return 1, true
+	}
+	value, parsed := strconv.parse_int(text, 10)
+	if !parsed || value < 1 {
+		return 0, false
+	}
+	if base > 0 && time.Duration(value) > max(time.Duration) / base {
+		return 0, false
+	}
+	return value, true
+}
+
+timeout_scale :: proc(base: time.Duration) -> (scale: int, ok: bool) {
+	if value, found := os.lookup_env(TIMEOUT_SCALE_ENV, context.allocator); found {
+		return timeout_scale_parse(value, base)
+	}
+	return 1, true
+}
+
+// Stops the process when AWS_TASK_TIMEOUT_SCALE is not a positive integer.
+task_timeout :: proc(base: time.Duration) -> time.Duration {
+	scale, ok := timeout_scale(base)
+	if !ok {
+		fail("%s must be a positive integer", TIMEOUT_SCALE_ENV)
+		os.exit(1)
+	}
+	return base * time.Duration(scale)
+}
 
 compiler :: proc() -> string {
 	if value, found := os.lookup_env("ODIN", context.allocator); found && value != "" {

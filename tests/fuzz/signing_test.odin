@@ -39,7 +39,9 @@ fuzz_requests_are_well_formed_for_any_key_and_configuration :: proc(t: ^testing.
 		// The accepted-configuration rule, stated independently of s3_config_error.
 		fuzz_ok(t, len(config.bucket) >= 3 && len(config.bucket) <= 63, round, config.bucket)
 		for character in transmute([]u8)config.bucket {
-			valid := (character >= 'a' && character <= 'z') || (character >= '0' && character <= '9') || character == '-' || character == '.'
+			valid := (character >= 'a' && character <= 'z') ||
+				(character >= '0' && character <= '9') ||
+				character == '-' || character == '.'
 			fuzz_ok(t, valid, round, config.bucket)
 		}
 		fuzz_ok(t, config.region != "", round, config.region)
@@ -85,7 +87,9 @@ fuzz_key_encoding_round_trips :: proc(t: ^testing.T) {
 					index += 2
 					continue
 				}
-				unreserved := is_alphanumeric(character) || strings.contains_rune("-_.~", rune(character)) || keep_slashes && character == '/'
+				unreserved := is_alphanumeric(character) ||
+					strings.contains_rune("-_.~", rune(character)) ||
+					keep_slashes && character == '/'
 				fuzz_ok(t, unreserved, round, encoded)
 				strings.write_byte(&decoded, character)
 			}

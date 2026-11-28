@@ -156,7 +156,8 @@ dep_references :: proc(source, path, prefix: string, known: map[string]bool, sel
 				target, _ := filepath.join({filepath.dir(path), ref})
 				if directory {
 					for candidate in known {
-						if strings.has_prefix(candidate, prefix) && (filepath.dir(candidate) == target || (filepath.dir(candidate) == "" && target == ".")) {
+						if strings.has_prefix(candidate, prefix) &&
+							(filepath.dir(candidate) == target || (filepath.dir(candidate) == "" && target == ".")) {
 							selected[candidate[len(prefix):]] = candidate
 						}
 					}

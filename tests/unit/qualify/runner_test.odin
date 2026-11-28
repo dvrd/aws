@@ -127,7 +127,10 @@ unknown_put_requires_readonly_reconcile_and_never_resends :: proc(t: ^testing.T)
 		if verb == "put" {
 			return result(false, "Unverified", "Unknown", "put"), .None
 		}
-		return result(object = "Owned" if verb == "reconcile" else "Absent", verb = "delete" if verb == "delete" else ""), .None
+		return result(
+			object = "Owned" if verb == "reconcile" else "Absent",
+			verb = "delete" if verb == "delete" else "",
+		), .None
 	}
 	test.runner.launch = launch
 	value, failure := command(&test, "run")
@@ -467,11 +470,25 @@ instants_need_an_explicit_zone_and_apply_it :: proc(t: ^testing.T) {
 	base, base_ok := instant_parse("2030-01-02T03:04:05Z")
 	testing.expect(t, base_ok)
 	testing.expect_value(t, time.time_to_unix(base), 1893553445)
-	for text in ([]string{"2030-01-02T03:04:05+00:00", "2030-01-02T03:04:05.123456+00:00", "2030-01-02T05:04:05.9+02:00", "2030-01-01T22:04:05-05:00"}) {
+	for text in ([]string{
+		"2030-01-02T03:04:05+00:00",
+		"2030-01-02T03:04:05.123456+00:00",
+		"2030-01-02T05:04:05.9+02:00",
+		"2030-01-01T22:04:05-05:00",
+	}) {
 		instant, ok := instant_parse(text)
 		testing.expect(t, ok && instant == base, text)
 	}
-	for text in ([]string{"", "invalid", "2030-01-02T03:04:05", "2030-01-02 03:04:05Z", "2030-13-02T03:04:05Z", "2030-01-02T03:04:05.Z", "2030-01-02T03:04:05+0000", "2030-01-02T03:04:05Zjunk"}) {
+	for text in ([]string{
+		"",
+		"invalid",
+		"2030-01-02T03:04:05",
+		"2030-01-02 03:04:05Z",
+		"2030-13-02T03:04:05Z",
+		"2030-01-02T03:04:05.Z",
+		"2030-01-02T03:04:05+0000",
+		"2030-01-02T03:04:05Zjunk",
+	}) {
 		_, ok := instant_parse(text)
 		testing.expect(t, !ok, text)
 	}
@@ -532,7 +549,16 @@ a_verified_delete_completes_in_one_save :: proc(t: ^testing.T) {
 	fixture(&test)
 	planned(&test)
 	state := document(&test, "state.json")
-	_, stopped, failure := action(&test.runner, &state, "delete", "DELETE_INTENT", "COMPLETE", {}, time.Minute, qualifies_s3 = true)
+	_, stopped, failure := action(
+		&test.runner,
+		&state,
+		"delete",
+		"DELETE_INTENT",
+		"COMPLETE",
+		{},
+		time.Minute,
+		qualifies_s3 = true,
+	)
 	testing.expect_value(t, failure, Failure.None)
 	testing.expect(t, !stopped)
 	saved := document(&test, "state.json")

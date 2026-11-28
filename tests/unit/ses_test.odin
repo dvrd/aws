@@ -48,7 +48,11 @@ ses_operation_uses_injected_http_and_preserves_outcomes :: proc(t: ^testing.T) {
 	// must never be reported as Unavailable (which invites a resend).
 	state.status = 200
 	state.ok = false
-	testing.expect_value(t, ses_send(config, credentials, "subject", "body", time.Time{}, aws_test_http), .Invalid_Response)
+	testing.expect_value(
+		t,
+		ses_send(config, credentials, "subject", "body", time.Time{}, aws_test_http),
+		.Invalid_Response,
+	)
 	testing.expect_value(t, state.calls, 5)
 
 	ses_validation = {}
@@ -199,7 +203,11 @@ ses_signs_with_the_current_time_and_treats_every_answer_as_acknowledged :: proc(
 	ses_hardening = {
 		status = 200,
 	}
-	testing.expect_value(t, ses_send(config, credentials, "subject", "body", time.Time{}, ses_hardening_http), SES_Error.None)
+	testing.expect_value(
+		t,
+		ses_send(config, credentials, "subject", "body", time.Time{}, ses_hardening_http),
+		SES_Error.None,
+	)
 	after := s3_timestamp(time.now())
 	testing.expect(t, ses_hardening.date >= before && ses_hardening.date <= after, "the zero time signs with the current time")
 

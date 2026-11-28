@@ -218,10 +218,24 @@ s3_at_operations_emit_deterministic_signed_wire_and_preserve_outcomes :: proc(t:
 	result = s3_put(config, {}, "a b/c+d", nil, "", now, s3_exact_http)
 	testing.expect(t, result.error != .None && fixture.calls == 4)
 	// Consumers store these procedures in variables of these exact types: keep the parameters.
-	put: proc(_: S3_Config, _: AWS_Credentials, _: string, _: []u8, _: string, _: time.Time, _: HTTP_Execute) -> S3_Result =
-		s3_put
-	file: proc(_: S3_Config, _: AWS_Credentials, _: string, _: string, _: string, _: time.Time, _: HTTP_Execute) -> S3_Result =
-		s3_put_file
+	put: proc(
+		_: S3_Config,
+		_: AWS_Credentials,
+		_: string,
+		_: []u8,
+		_: string,
+		_: time.Time,
+		_: HTTP_Execute,
+	) -> S3_Result = s3_put
+	file: proc(
+		_: S3_Config,
+		_: AWS_Credentials,
+		_: string,
+		_: string,
+		_: string,
+		_: time.Time,
+		_: HTTP_Execute,
+	) -> S3_Result = s3_put_file
 	del: proc(_: S3_Config, _: AWS_Credentials, _: string, _: time.Time, _: HTTP_Execute) -> S3_Result = s3_delete
 	resolve: proc() -> (AWS_Credentials, bool) = aws_credentials
 	testing.expect(t, put != nil && file != nil && del != nil && resolve != nil)
@@ -372,7 +386,11 @@ sigv4_leaves_no_secret_in_the_temporary_allocator :: proc(t: ^testing.T) {
 }
 
 // The inputs of the OpenSSL fixtures in cmd/tasks/signatures.odin.
-S3_REQUEST_FIXTURE_CREDENTIALS :: AWS_Credentials{"AKIAIOSFODNN7EXAMPLE", "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY", "fixture/token+value"}
+S3_REQUEST_FIXTURE_CREDENTIALS :: AWS_Credentials{
+	"AKIAIOSFODNN7EXAMPLE",
+	"wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+	"fixture/token+value",
+}
 
 S3_REQUEST_FIXTURE_CONFIG :: S3_Config {
 	bucket = "examplebucket",
@@ -459,7 +477,12 @@ s3_request_builders_sign_exactly_what_the_blocking_calls_send :: proc(t: ^testin
 @(test)
 s3_head_request_matches_the_independent_fixture :: proc(t: ^testing.T) {
 	// The library has no blocking HEAD, so the OpenSSL fixture is the reference.
-	request, ok := s3_head_request(S3_REQUEST_FIXTURE_CONFIG, S3_REQUEST_FIXTURE_CREDENTIALS, S3_REQUEST_FIXTURE_KEY, time.unix(1369353600, 0))
+	request, ok := s3_head_request(
+		S3_REQUEST_FIXTURE_CONFIG,
+		S3_REQUEST_FIXTURE_CREDENTIALS,
+		S3_REQUEST_FIXTURE_KEY,
+		time.unix(1369353600, 0),
+	)
 	testing.expect(t, ok)
 	testing.expect_value(t, request.method, "HEAD")
 	testing.expect_value(t, request.url, "https://examplebucket.s3.us-east-1.amazonaws.com/a%20b/c%2Bd")
@@ -479,7 +502,14 @@ s3_head_request_matches_the_independent_fixture :: proc(t: ^testing.T) {
 s3_requests_carry_only_signed_headers_and_authorization :: proc(t: ^testing.T) {
 	now := time.unix(1369353600, 0)
 	body := "payload"
-	put, _ := s3_put_request(S3_REQUEST_FIXTURE_CONFIG, S3_REQUEST_FIXTURE_CREDENTIALS, S3_REQUEST_FIXTURE_KEY, transmute([]u8)body, "text/plain", now)
+	put, _ := s3_put_request(
+		S3_REQUEST_FIXTURE_CONFIG,
+		S3_REQUEST_FIXTURE_CREDENTIALS,
+		S3_REQUEST_FIXTURE_KEY,
+		transmute([]u8)body,
+		"text/plain",
+		now,
+	)
 	get, _ := s3_get_request(S3_REQUEST_FIXTURE_CONFIG, S3_REQUEST_FIXTURE_CREDENTIALS, S3_REQUEST_FIXTURE_KEY, now)
 	head, _ := s3_head_request(S3_REQUEST_FIXTURE_CONFIG, S3_REQUEST_FIXTURE_CREDENTIALS, S3_REQUEST_FIXTURE_KEY, now)
 	remove, _ := s3_delete_request(S3_REQUEST_FIXTURE_CONFIG, S3_REQUEST_FIXTURE_CREDENTIALS, S3_REQUEST_FIXTURE_KEY, now)
@@ -500,10 +530,16 @@ s3_requests_carry_only_signed_headers_and_authorization :: proc(t: ^testing.T) {
 
 @(test)
 s3_key_strict_refuses_traversal_and_control_characters :: proc(t: ^testing.T) {
-	for key in ([]string{"a", "a/b.txt", "reports/2026/11/file name.pdf", "a..b/c", ".hidden/x", "a/...", "caf\u00e9/\u65e5\u672c"}) {
+	for key in ([]string{
+		"a", "a/b.txt", "reports/2026/11/file name.pdf",
+		"a..b/c", ".hidden/x", "a/...", "caf\u00e9/\u65e5\u672c",
+	}) {
 		testing.expect(t, s3_key_strict(key), key)
 	}
-	for key in ([]string{"", "/a", "a/", "a//b", ".", "..", "../a", "a/../b", "a/./b", "a/..", "a\nb", "a\x00b", "a\tb", "a\x7fb"}) {
+	for key in ([]string{
+		"", "/a", "a/", "a//b", ".", "..", "../a",
+		"a/../b", "a/./b", "a/..", "a\nb", "a\x00b", "a\tb", "a\x7fb",
+	}) {
 		testing.expectf(t, !s3_key_strict(key), "%q", key)
 	}
 	longest := strings.repeat("k", S3_KEY_BYTES_MAX + 1)
@@ -761,7 +797,11 @@ http_execute_rejects_invalid_bounds_and_header_injection :: proc(t: ^testing.T) 
 		body, result := http_execute_default(request)
 		testing.expect(t, body == nil && result.status == 0 && result.error.kind == .Invalid_Config)
 	}
-	for header in ([]HTTP_Header{{name = "", value = "empty-name"}, {name = "x", value = "value\r\nInjected: yes"}, {name = "x", value = "value\x00"}}) {
+	for header in ([]HTTP_Header{
+		{name = "", value = "empty-name"},
+		{name = "x", value = "value\r\nInjected: yes"},
+		{name = "x", value = "value\x00"},
+	}) {
 		request := base
 		one := [1]HTTP_Header{header}
 		request.headers = one[:]
@@ -917,7 +957,11 @@ s3_endpoint_is_a_host_and_port_only :: proc(t: ^testing.T) {
 			"https://example.com#f",
 			"https://exämple.com",
 		}) {
-		testing.expect(t, s3_config_error({bucket = "examplebucket", region = "us-east-1", endpoint = endpoint}) != "", endpoint)
+		testing.expect(
+			t,
+			s3_config_error({bucket = "examplebucket", region = "us-east-1", endpoint = endpoint}) != "",
+			endpoint,
+		)
 	}
 }
 
@@ -953,7 +997,13 @@ signing_leaves_no_secret_in_the_temporary_allocator_for_any_operation :: proc(t:
 		_, head := s3_head_request(S3_REQUEST_FIXTURE_CONFIG, credentials, "key", now)
 		_, remove := s3_delete_request(S3_REQUEST_FIXTURE_CONFIG, credentials, "key", now)
 		_, url := s3_download_url(S3_REQUEST_FIXTURE_CONFIG, credentials, "key", 60, now)
-		headers := ses_headers("us-east-1", credentials, "email.us-east-1.amazonaws.com", "20130524T000000Z", transmute([]u8)body)
+		headers := ses_headers(
+			"us-east-1",
+			credentials,
+			"email.us-east-1.amazonaws.com",
+			"20130524T000000Z",
+			transmute([]u8)body,
+		)
 		testing.expect(t, put && get && head && remove && url && len(headers) == 3)
 	}
 	testing.expect(t, arena.offset > 0)
@@ -980,7 +1030,11 @@ s3_endpoint_is_signed_as_written_and_decides_the_bucket_position :: proc(t: ^tes
 			"https://[::1]9000",
 			"https://[::1]:443",
 		}) {
-		testing.expect(t, s3_config_error({bucket = "examplebucket", region = "us-east-1", endpoint = endpoint}) != "", endpoint)
+		testing.expect(
+			t,
+			s3_config_error({bucket = "examplebucket", region = "us-east-1", endpoint = endpoint}) != "",
+			endpoint,
+		)
 	}
 	for endpoint in ([]string{"https://example.com:8443", "https://example.com:1", "https://example.com:65535", "https://[::1]", "https://[fe80::1]:9000"}) {
 		testing.expect_value(t, s3_config_error({bucket = "examplebucket", region = "us-east-1", endpoint = endpoint}), "")
@@ -1269,7 +1323,10 @@ put_and_delete_report_typed_outcomes :: proc(t: ^testing.T) {
 		{{status = 200, ok = false}, {200, .Unavailable, .Response_Received}},
 		{{status = 0, error = {kind = .IO_Failed, write_effect = .Unknown}}, {0, .Unavailable, .Unknown}},
 		{{status = 0, error = {kind = .Invalid_Config, write_effect = .Not_Sent}}, {0, .Invalid_Input, .Not_Sent}},
-		{{status = 0, error = {kind = .TLS_Failed, tls_error = .Unknown_CA, write_effect = .Not_Sent}}, {0, .Rejected, .Not_Sent}},
+		{
+			{status = 0, error = {kind = .TLS_Failed, tls_error = .Unknown_CA, write_effect = .Not_Sent}},
+			{0, .Rejected, .Not_Sent},
+		},
 		{{status = 0}, {0, .Unavailable, .Unknown}},
 	}
 	for c in cases {
@@ -1439,7 +1496,14 @@ signing_one_request_allocates_little :: proc(t: ^testing.T) {
 	body := "payload"
 	{
 		context.temp_allocator = mem.tracking_allocator(&tracking)
-		_, ok := s3_put_request({bucket = "examplebucket", region = "us-east-1"}, credentials, "a b/c", transmute([]u8)body, "text/plain", time.unix(1369353600, 0))
+		_, ok := s3_put_request(
+			{bucket = "examplebucket", region = "us-east-1"},
+			credentials,
+			"a b/c",
+			transmute([]u8)body,
+			"text/plain",
+			time.unix(1369353600, 0),
+		)
 		testing.expect(t, ok)
 	}
 	testing.expectf(t, tracking.total_allocation_count <= 4, "%d allocations", tracking.total_allocation_count)
@@ -1457,7 +1521,14 @@ signing_copies_the_session_token_once :: proc(t: ^testing.T) {
 	body := "payload"
 	{
 		context.temp_allocator = mem.arena_allocator(&arena)
-		request, ok := s3_put_request(S3_REQUEST_FIXTURE_CONFIG, credentials, "key", transmute([]u8)body, "text/plain", time.unix(1369353600, 0))
+		request, ok := s3_put_request(
+			S3_REQUEST_FIXTURE_CONFIG,
+			credentials,
+			"key",
+			transmute([]u8)body,
+			"text/plain",
+			time.unix(1369353600, 0),
+		)
 		testing.expect(t, ok)
 		testing.expect_value(t, s3_request_header(request, "x-amz-security-token"), token)
 	}

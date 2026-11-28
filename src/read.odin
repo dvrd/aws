@@ -35,7 +35,8 @@ read_limited :: proc(
 	[]u8,
 	Read_Error,
 ) {
-	if path == "" || len(path) > READ_PATH_BYTES || strings.contains_rune(path, 0) || size_max < 1 || size_max > FILE_BYTES_MAX {
+	if path == "" || len(path) > READ_PATH_BYTES || strings.contains_rune(path, 0) ||
+		size_max < 1 || size_max > FILE_BYTES_MAX {
 		return nil, {kind = .Invalid_Input}
 	}
 

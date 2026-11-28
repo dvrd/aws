@@ -102,7 +102,10 @@ real_fake_cli_validates_exact_triple_role_before_native_and_redacts :: proc(t: ^
 		attestation, _ := object_of(state, "credential_attestation")
 		testing.expect(test.t, is_true(attestation, "role_match"))
 		append(&test.actions, verb)
-		return result(object = "Owned" if verb == "put" else "Absent", verb = verb if verb == "put" || verb == "delete" else ""), .None
+		return result(
+			object = "Owned" if verb == "put" else "Absent",
+			verb = verb if verb == "put" || verb == "delete" else "",
+		), .None
 	}
 	value, failure := command(&test, "run")
 	testing.expect_value(t, failure, Failure.None)

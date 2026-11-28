@@ -344,7 +344,13 @@ child_environment :: proc() -> []string {
 	return environment[:]
 }
 
-serve :: proc(socket: net.TCP_Socket, credential_store: ^store.Store, method: string, status: int, observed: ^Observed) {
+serve :: proc(
+	socket: net.TCP_Socket,
+	credential_store: ^store.Store,
+	method: string,
+	status: int,
+	observed: ^Observed,
+) {
 	s := new(Session)
 	defer free(s)
 	s.method = method

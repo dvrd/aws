@@ -27,7 +27,11 @@ The library itself reads `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESS
 Run `task --list` for the current set.
 
 - `task check`: type-check and run every offline test.
-- `task check:fast`: type-check and run the unit tests; the inner loop before `task check`.
+- `task check:fast`: tidy, then type-check and run the unit tests; the inner loop before `task check`.
+- `task tidy`: check procedure length, line length and banned patterns under
+  `src/`, `cmd/` and `tests/`. `task check` and `task check:fast` run it before
+  compiling. `PROC_LINES_MAX_SRC` and `PROC_LINES_MAX_CMD` are the longest
+  procedure in each tree and only go down.
 - `task hooks:install`: run `task check` on each pushed commit (sets `core.hooksPath`).
 - `task build`: type-check the library with vet and warnings as errors.
 - `task test`: run the Odin suites. The fast loop is `task test -- --package unit`; `-- --package unit/tasks` runs the task runner's tests; `task test -- -- -define:ODIN_TEST_NAMES=aws.<test_name>` runs one test.

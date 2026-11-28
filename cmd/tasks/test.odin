@@ -31,7 +31,12 @@ Suite :: struct {
 
 homes_find :: proc(root: string) -> []Home {
 	homes := make([dynamic]Home)
-	append(&homes, Home{name = "aws", source = "src", unit = "tests/unit", package_ = package_of(fmt.aprintf("%s/src", root))})
+	append(&homes, Home{
+		name = "aws",
+		source = "src",
+		unit = "tests/unit",
+		package_ = package_of(fmt.aprintf("%s/src", root)),
+	})
 	programs, _ := os.read_all_directory_by_path(fmt.aprintf("%s/cmd", root), context.allocator)
 	slice.sort_by(programs, proc(a, b: os.File_Info) -> bool {return a.name < b.name})
 	for program in programs {

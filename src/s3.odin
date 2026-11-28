@@ -405,7 +405,13 @@ s3_object_sign :: proc(
 	stamp := s3_timestamp_write(stamp_buffer[:], now)
 
 	// The url and every header value share one buffer.
-	size := s3_location_size(config, key) + s3_object_headers_size(config, credentials, payload_digest, stamp, content_type)
+	size := s3_location_size(config, key) + s3_object_headers_size(
+		config,
+		credentials,
+		payload_digest,
+		stamp,
+		content_type,
+	)
 	builder, builder_error := strings.builder_make_len_cap(0, size, context.temp_allocator)
 	if builder_error != nil {
 		return
@@ -605,7 +611,13 @@ s3_object_headers :: proc(
 	names: [5]string
 	starts, ends: [5]int
 	line := 0
-	write_value :: proc(builder: ^strings.Builder, names: ^[5]string, starts, ends: ^[5]int, line: ^int, name, value: string) {
+	write_value :: proc(
+		builder: ^strings.Builder,
+		names: ^[5]string,
+		starts, ends: ^[5]int,
+		line: ^int,
+		name, value: string,
+	) {
 		names[line^] = name
 		starts[line^] = strings.builder_len(builder^)
 		strings.write_string(builder, value)
@@ -816,10 +828,14 @@ S3_GET_TIMEOUT_MS :: 120000
 // s3_status_error.
 S3_Error :: enum u8 {
 	None,
-	Invalid_Input, // bad config/credentials/key/bound, an unreadable local file, or a request the transport refused before sending; nothing was sent
+	// bad config/credentials/key/bound, an unreadable local file, or a request the
+	// transport refused before sending; nothing was sent
+	Invalid_Input,
 	Not_Found, // 404: no object under the key (or no such bucket)
 	Too_Large, // a 2xx object is above bytes_max; no bytes are returned
-	Rejected, // nonretryable status, including redirects and other 4xx, or a server certificate or redirect the client refuses
+	// nonretryable status, including redirects and other 4xx, or a server
+	// certificate or redirect the client refuses
+	Rejected,
 	Unavailable, // no answer, a timeout, 408/429/5xx: retry later
 }
 
@@ -915,7 +931,16 @@ s3_get :: proc(
 	   bytes_max > S3_GET_BYTES_MAX {
 		return nil, .Invalid_Input
 	}
-	url, headers, signed := s3_object_sign(config, credentials, "GET", key, nil, "", signing_time(now), EMPTY_PAYLOAD_SHA256)
+	url, headers, signed := s3_object_sign(
+		config,
+		credentials,
+		"GET",
+		key,
+		nil,
+		"",
+		signing_time(now),
+		EMPTY_PAYLOAD_SHA256,
+	)
 	if !signed {
 		return nil, .Invalid_Input
 	}

@@ -4,7 +4,6 @@ import "core:crypto/hash"
 import "core:encoding/hex"
 import "core:fmt"
 import "core:io"
-import "core:mem"
 import "core:os"
 import "core:strings"
 import "core:sync"
@@ -813,13 +812,6 @@ s3_timestamp_write :: proc(buffer: []u8, now: time.Time) -> string {
 S3_GET_BYTES_MAX :: 64 * 1024 * 1024 // Surf's response body ceiling
 S3_GET_TIMEOUT_MS :: 120000
 #assert(S3_GET_TIMEOUT_MS <= HTTP_TIMEOUT_MAX_MS)
-S3_GET_HEADERS_MAX :: 8
-
-@(private)
-s3_get_native_config :: proc(timeout_ms: i64, bytes_max: int) -> surf.Config {
-	// Nil roots trust the platform's roots.
-	return {max_body_size = max(bytes_max, 1), timeout = time.Duration(timeout_ms) * time.Millisecond}
-}
 
 // The outcome of an S3 request. Async callers classify their own responses with
 // s3_status_error.
@@ -906,23 +898,9 @@ s3_transport_error :: proc(failure: surf.HTTP_Error) -> S3_Error {
 	return .Unavailable
 }
 
-// Executor for s3_get: sends one signed GET without following redirects and returns at
-// most bytes_max body bytes in allocator, or Too_Large. status is 0 when none arrived; an
-// error status with an oversized body comes back with Too_Large, and s3_get classifies it.
-S3_Get_Execute :: proc(
-	url: string,
-	headers: []HTTP_Header,
-	timeout_ms: i64,
-	bytes_max: int,
-	allocator: mem.Allocator,
-) -> (
-	body: []u8,
-	status: int,
-	error: S3_Get_Error,
-)
-
 // Downloads one object of at most bytes_max (<= S3_GET_BYTES_MAX) bytes into allocator,
 // owned by the caller; nothing on error. Blocks up to 120 s; on an event loop use s3_get_request.
+// ca_file is sent on the same HTTP_Execute seam as PUT and DELETE.
 s3_get :: proc(
 	config: S3_Config,
 	credentials: AWS_Credentials,
@@ -930,20 +908,15 @@ s3_get :: proc(
 	bytes_max: int,
 	now: time.Time = {},
 	allocator := context.allocator,
-	execute: S3_Get_Execute = s3_get_native,
+	http_execute: HTTP_Execute = http_execute_default,
 ) -> (
 	[]u8,
 	S3_Get_Error,
 ) {
-	if execute == nil ||
+	if http_execute == nil ||
 	   !s3_input_valid(config, credentials, key) ||
 	   bytes_max < 0 ||
 	   bytes_max > S3_GET_BYTES_MAX {
-		return nil, .Invalid_Input
-	}
-	// The native executor trusts the system roots only. A configured private CA
-	// must not be dropped silently in favour of them.
-	if config.ca_file != "" && execute == s3_get_native {
 		return nil, .Invalid_Input
 	}
 	url, headers, signed := s3_object_sign(config, credentials, "GET", key, nil, "", signing_time(now), EMPTY_PAYLOAD_SHA256)
@@ -951,14 +924,28 @@ s3_get :: proc(
 		return nil, .Invalid_Input
 	}
 	started := time.tick_now()
-	body, status, error := execute(url, headers, S3_GET_TIMEOUT_MS, bytes_max, allocator)
-	answered := status >= 200 && status <= 299
+	body, result := http_execute(
+		{
+			method = "GET",
+			url = url,
+			headers = headers,
+			ca_file = config.ca_file,
+			timeout_ms = S3_GET_TIMEOUT_MS,
+			// Zero means the adapter's own limit. The length check below still
+			// enforces a zero bytes_max.
+			response_bytes_max = bytes_max,
+			response_allocator = allocator,
+		},
+	)
 	// A status that is not 2xx decides the outcome, even when its body was cut
 	// short for exceeding bytes_max: error answers are small XML documents that
-	// a tight bound can still exceed.
-	if status != 0 && !answered && (error == .None || error == .Too_Large) {
-		error = s3_status_error(status)
-	} else if error == .None && status == 0 {
+	// a tight bound can still exceed. Body_Oversized on a 2xx is Too_Large.
+	error := s3_status_error(result.status)
+	if result.status == 0 {
+		error = s3_transport_error(result.error)
+	} else if error == .None && result.error.kind == .Body_Oversized {
+		error = .Too_Large
+	} else if error == .None && !result.ok {
 		error = .Unavailable
 	}
 	s3_observe(started, error == .None || error == .Not_Found)
@@ -973,75 +960,6 @@ s3_get :: proc(
 		return nil, error
 	}
 	return body, .None
-}
-
-// Surf executor: native TLS with system roots, no redirects or proxies. A private CA
-// (S3_Config.ca_file) is not supported on this path, and s3_get refuses the
-// combination instead of ignoring the CA.
-s3_get_native :: proc(
-	url: string,
-	headers: []HTTP_Header,
-	timeout_ms: i64,
-	bytes_max: int,
-	allocator: mem.Allocator,
-) -> (
-	body: []u8,
-	status: int,
-	error: S3_Get_Error,
-) {
-	if bytes_max < 0 ||
-	   bytes_max > S3_GET_BYTES_MAX ||
-	   timeout_ms <= 0 ||
-	   timeout_ms > S3_GET_TIMEOUT_MS ||
-	   len(headers) > S3_GET_HEADERS_MAX {
-		return nil, 0, .Invalid_Input
-	}
-	wire: [S3_GET_HEADERS_MAX]surf.Header
-	for header, i in headers {
-		if header.name == "" ||
-		   strings.contains_any(header.name, "\r\n\x00") ||
-		   strings.contains_any(header.value, "\r\n\x00") {
-			return nil, 0, .Invalid_Input
-		}
-		wire[i] = {name = header.name, value = header.value}
-	}
-	config := s3_get_native_config(timeout_ms, bytes_max)
-	response, http_error := surf.execute(
-		{method = .GET, url = url, headers = wire[:len(headers)]},
-		config,
-		allocator,
-	)
-	defer surf.response_destroy(&response)
-	if http_error.kind != .None {
-		return nil, http_error.status, s3_transport_error(http_error)
-	}
-	if len(response.body) > bytes_max {
-		return nil, response.status, .Too_Large
-	}
-	taken, taken_ok := s3_get_body_take(&response, allocator)
-	if !taken_ok {
-		return nil, response.status, .Unavailable
-	}
-	return taken, response.status, .None
-}
-
-// Gives the caller a body to free with delete(body, allocator). A non-empty body surf can
-// hand over was allocated with allocator and starts at the allocation, so it is taken as is;
-// anything else is copied. response must still be destroyed; ok is false when the copy fails.
-@(private)
-s3_get_body_take :: proc(response: ^surf.Response, allocator: mem.Allocator) -> (body: []u8, ok: bool) {
-	if len(response.body) > 0 {
-		chunk, take_error := surf.response_take_body(response)
-		if take_error.kind == .None {
-			return chunk.data, true
-		}
-	}
-	copied, allocation_error := make([]u8, len(response.body), allocator)
-	if allocation_error != nil {
-		return nil, false
-	}
-	copy(copied, response.body)
-	return copied, true
 }
 
 // A request header. The same name and value HTTP_Header carries.

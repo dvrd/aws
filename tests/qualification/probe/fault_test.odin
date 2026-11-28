@@ -2,7 +2,6 @@ package main
 
 import aws "shared:aws"
 import "core:encoding/json"
-import "core:mem"
 import "core:strings"
 import "core:testing"
 
@@ -13,21 +12,11 @@ AWS_Qualification_Fault :: struct {
 	object:                Object,
 	read_failure:          bool,
 }
-aws_fault_get :: proc(
-	_: string,
-	headers: []aws.HTTP_Header,
-	_: i64,
-	_: int,
-	allocator: mem.Allocator,
-) -> (
-	[]u8,
-	int,
-	aws.S3_Get_Error,
-) {
+aws_fault_get :: proc(request: aws.HTTP_Request) -> ([]u8, aws.HTTP_Result) {
 	fault := cast(^AWS_Qualification_Fault)context.user_ptr
 	fault.reads += 1
 	signed := false
-	for header in headers {
+	for header in request.headers {
 		if header.name == "Authorization" && strings.has_prefix(header.value, "AWS4-HMAC-SHA256 ") {
 			signed = true
 		}
@@ -35,19 +24,19 @@ aws_fault_get :: proc(
 	testing.expect(fault.t, signed)
 	if fault.read_failure {
 		raw := "<Error><Code>ExpiredToken</Code><Message>private-fault-body</Message></Error>"
-		body := make([]u8, len(raw), allocator)
+		body := make([]u8, len(raw), request.response_allocator)
 		copy(body, transmute([]u8)raw)
-		// Let the actual public SDK classify the status and dispose of this body.
-		return body, fault.status, .None
+		// Let s3_get classify the status and dispose of this body.
+		return body, {status = fault.status}
 	}
 	if fault.object == .Absent {
-		return nil, 404, .None
+		return nil, {status = 404}
 	}
 	owned := strings.concatenate({PAYLOAD_PREFIX, TEST_RUN})
 	defer delete(owned)
-	body := make([]u8, len(owned), allocator)
+	body := make([]u8, len(owned), request.response_allocator)
 	copy(body, transmute([]u8)owned)
-	return body, 200, .None
+	return body, {status = 200, ok = true, transport_ok = true}
 }
 aws_fault_write :: proc(request: aws.HTTP_Request) -> ([]u8, aws.HTTP_Result) {
 	fault := cast(^AWS_Qualification_Fault)context.user_ptr

@@ -11,7 +11,7 @@ The package documentation is in `src/doc.odin` (`odin doc src`). To build, test 
 | PUT | `s3_put` | `s3_put_request` | 15 s plus 1 s per MiB of body, at most 120 s |
 | PUT from file | `s3_put_file` | none | hashes the file, then up to 120 s; run it on a worker |
 | DELETE | `s3_delete` | `s3_delete_request` | 15 s |
-| GET | `s3_get` | `s3_get_request` | body at most 64 MiB, 120 s; the body belongs to the caller |
+| GET | `s3_get` | `s3_get_request` | body at most 64 MiB, 120 s; the body belongs to the caller; same HTTP seam as PUT and DELETE, and `ca_file` is honoured |
 | HEAD | none | `s3_head_request` | a HEAD answer has no body, so a failure carries no S3 error code |
 | Presigned GET | `s3_download_url` | (no I/O) | bearer credential, never log or persist it; 1 to 604800 seconds, default 300 |
 | SES send | `ses_send` | none | 15 s; `Rejected` is any answer other than 200 and is never replayed; only `Unavailable` is safe to retry |

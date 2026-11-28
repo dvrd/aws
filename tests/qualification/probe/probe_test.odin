@@ -1,7 +1,6 @@
 package main
 
 import aws "shared:aws"
-import "core:mem"
 import "core:strings"
 import "core:testing"
 
@@ -22,30 +21,20 @@ Fixture :: struct {
 	put_readback_failure, delete_readback_failure, delete_mismatch: bool,
 }
 
-fixture_get :: proc(
-	url: string,
-	headers: []aws.HTTP_Header,
-	timeout_ms: i64,
-	bytes_max: int,
-	allocator: mem.Allocator,
-) -> (
-	[]u8,
-	int,
-	aws.S3_Get_Error,
-) {
+fixture_get :: proc(request: aws.HTTP_Request) -> ([]u8, aws.HTTP_Result) {
 	fixture := cast(^Fixture)context.user_ptr
 	fixture.gets += 1
 	testing.expect(
 		fixture.t,
-		strings.has_prefix(url, "https://webtools-qualification-fixture.s3.us-east-1.amazonaws.com/qualification/"),
+		strings.has_prefix(request.url, "https://webtools-qualification-fixture.s3.us-east-1.amazonaws.com/qualification/"),
 	)
-	testing.expect(fixture.t, len(headers) >= 3 && timeout_ms == aws.S3_GET_TIMEOUT_MS)
-	testing.expect_value(fixture.t, bytes_max, 1024)
+	testing.expect(fixture.t, len(request.headers) >= 3 && request.timeout_ms == aws.S3_GET_TIMEOUT_MS)
+	testing.expect_value(fixture.t, request.response_bytes_max, 1024)
 	if fixture.put_readback_failure && fixture.puts > 0 || fixture.delete_readback_failure && fixture.deletes > 0 {
-		return nil, 0, .Unavailable
+		return nil, {}
 	}
 	if fixture.object == .Absent {
-		return nil, 404, .Not_Found
+		return nil, {status = 404}
 	}
 	text := "foreign-private-object"
 	owned: string
@@ -56,9 +45,9 @@ fixture_get :: proc(
 	defer if owned != "" {
 		delete(owned)
 	}
-	body := make([]u8, len(text), allocator)
+	body := make([]u8, len(text), request.response_allocator)
 	copy(body, transmute([]u8)text)
-	return body, 200, .None
+	return body, {status = 200, ok = true, transport_ok = true}
 }
 
 fixture_write :: proc(request: aws.HTTP_Request) -> ([]u8, aws.HTTP_Result) {

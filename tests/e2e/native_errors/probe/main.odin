@@ -41,7 +41,7 @@ main :: proc() {
 
 	result: aws.S3_Result
 	body := "public-fixture-body"
-	// The public signed calls with their default native executor.
+	// The public signed calls with the default executor.
 	switch os.args[3] {
 	case "PUT":
 		result = aws.s3_put(

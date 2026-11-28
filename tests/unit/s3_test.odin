@@ -383,7 +383,7 @@ S3_REQUEST_FIXTURE_KEY :: "a b/c+d"
 
 // What a blocking call handed to its executor. Written under aws_test_http_mutex.
 S3_Sent :: struct {
-	method, url, authorization: string,
+	method, url, authorization, ca_file: string,
 }
 
 s3_sent: S3_Sent
@@ -405,9 +405,10 @@ s3_sent_http :: proc(request: HTTP_Request) -> ([]u8, HTTP_Result) {
 	return nil, {status = 200, ok = true}
 }
 
-s3_sent_get :: proc(url: string, headers: []HTTP_Header, timeout_ms: i64, bytes_max: int, allocator: mem.Allocator) -> ([]u8, int, S3_Get_Error) {
-	s3_sent_record("GET", url, headers)
-	return nil, 200, .None
+s3_sent_get :: proc(request: HTTP_Request) -> ([]u8, HTTP_Result) {
+	s3_sent_record(request.method, request.url, request.headers)
+	s3_sent.ca_file = request.ca_file
+	return nil, {status = 200, ok = true, transport_ok = true}
 }
 
 @(test)
@@ -442,7 +443,7 @@ s3_request_builders_sign_exactly_what_the_blocking_calls_send :: proc(t: ^testin
 			testing.expect(t, sent.ok)
 		case "GET":
 			request, built = s3_get_request(config, credentials, S3_REQUEST_FIXTURE_KEY, now)
-			_, failure := s3_get(config, credentials, S3_REQUEST_FIXTURE_KEY, 8, now, execute = s3_sent_get)
+			_, failure := s3_get(config, credentials, S3_REQUEST_FIXTURE_KEY, 8, now, http_execute = s3_sent_get)
 			testing.expect_value(t, failure, S3_Get_Error.None)
 		}
 		testing.expect(t, built, item.method)
@@ -546,44 +547,45 @@ S3_Get_Fixture :: struct {
 s3_get_fixture: ^S3_Get_Fixture
 
 @(private)
-s3_get_fixture_execute :: proc(
-	url: string,
-	headers: []HTTP_Header,
-	timeout_ms: i64,
-	bytes_max: int,
-	allocator: mem.Allocator,
-) -> (
-	[]u8,
-	int,
-	S3_Get_Error,
-) {
+s3_get_fixture_execute :: proc(request: HTTP_Request) -> ([]u8, HTTP_Result) {
 	s := s3_get_fixture
 	s.calls += 1
-	testing.expect_value(s.t, url, "https://examplebucket.s3.us-east-1.amazonaws.com/a%20b/c%2Bd")
-	testing.expect_value(s.t, timeout_ms, i64(S3_GET_TIMEOUT_MS))
-	testing.expect_value(s.t, bytes_max, s.limit)
-	testing.expect_value(s.t, len(headers), 4)
+	testing.expect_value(s.t, request.method, "GET")
+	testing.expect_value(s.t, request.url, "https://examplebucket.s3.us-east-1.amazonaws.com/a%20b/c%2Bd")
+	testing.expect_value(s.t, request.timeout_ms, i64(S3_GET_TIMEOUT_MS))
+	testing.expect_value(s.t, request.response_bytes_max, s.limit)
+	testing.expect_value(s.t, len(request.headers), 4)
 	expected :=
 		"AWS4-HMAC-SHA256 Credential=AKIAIOSFODNN7EXAMPLE/" +
 		"20130524/us-east-1/s3/aws4_request, SignedHeaders=" +
 		"host;x-amz-content-sha256;x-amz-date;x-amz-security-token, Signature=" +
 		"a8460ec9b92745c9bc1fc7d2ef7a9e8cc186c3ab4079a824db9cdb6183315512"
-	for field in headers {
+	for field in request.headers {
 		if field.name == "Authorization" && field.value == expected {
 			s.signed = true
 		}
 	}
-	testing.expect_value(s.t, headers[0].name, "x-amz-content-sha256")
-	testing.expect(s.t, strings.has_prefix(headers[0].value, "e3b0c442"))
-	testing.expect_value(s.t, headers[1].name, "x-amz-date")
-	testing.expect_value(s.t, headers[1].value, "20130524T000000Z")
-	testing.expect_value(s.t, headers[2].name, "x-amz-security-token")
-	testing.expect_value(s.t, headers[2].value, "fixture/token+value")
-	data := make([]u8, s.body_size, allocator)
+	testing.expect_value(s.t, request.headers[0].name, "x-amz-content-sha256")
+	testing.expect(s.t, strings.has_prefix(request.headers[0].value, "e3b0c442"))
+	testing.expect_value(s.t, request.headers[1].name, "x-amz-date")
+	testing.expect_value(s.t, request.headers[1].value, "20130524T000000Z")
+	testing.expect_value(s.t, request.headers[2].name, "x-amz-security-token")
+	testing.expect_value(s.t, request.headers[2].value, "fixture/token+value")
+	data := make([]u8, s.body_size, request.response_allocator)
 	for &b in data {
 		b = 42
 	}
-	return data, s.status, s.error
+	result := HTTP_Result {
+		status       = s.status,
+		ok           = s.status >= 200 && s.status <= 299,
+		transport_ok = s.status != 0,
+	}
+	if s.error == .Too_Large {
+		result.error.kind = .Body_Oversized
+	} else if s.error == .Unavailable {
+		result.ok = false
+	}
+	return data, result
 }
 
 @(test)
@@ -679,8 +681,7 @@ s3_get_maps_status_and_releases_every_failed_body :: proc(t: ^testing.T) {
 		testing.expect(t, body == nil)
 	}
 
-	// The native executor stops reading an error body above bytes_max and reports
-	// Too_Large with the status; the status decides.
+	// A non-2xx status decides, even when the executor reports the body as oversized.
 	fixture.error = .Too_Large
 	fixture.body_size = 0
 	for item in cases {
@@ -730,45 +731,60 @@ s3_get_maps_status_and_releases_every_failed_body :: proc(t: ^testing.T) {
 	calls := fixture.calls
 
 	for bound in ([]int{-1, S3_GET_BYTES_MAX + 1}) {
-		body, e = s3_get(config, credentials, "a b/c+d", bound, execute = s3_get_fixture_execute)
+		body, e = s3_get(config, credentials, "a b/c+d", bound, http_execute = s3_get_fixture_execute)
 		testing.expect(t, body == nil && e == .Invalid_Input)
 	}
 
-	_, e = s3_get(config, {}, "key", 8, execute = s3_get_fixture_execute)
+	_, e = s3_get(config, {}, "key", 8, http_execute = s3_get_fixture_execute)
 	testing.expect_value(t, e, .Invalid_Input)
-	_, e = s3_get(config, credentials, "", 8, execute = s3_get_fixture_execute)
+	_, e = s3_get(config, credentials, "", 8, http_execute = s3_get_fixture_execute)
 	testing.expect_value(t, e, .Invalid_Input)
 	testing.expect_value(t, fixture.calls, calls)
 }
 
 @(test)
-s3_get_native_rejects_invalid_public_bounds_and_header_injection :: proc(t: ^testing.T) {
-	for item in ([]struct {
-			bound:   int,
-			timeout: i64,
-		}{{-1, 1000}, {S3_GET_BYTES_MAX + 1, 1000}, {1, 0}, {1, S3_GET_TIMEOUT_MS + 1}}) {
-		body, status, e := s3_get_native("invalid-url", nil, item.timeout, item.bound, context.allocator)
-		testing.expect(t, body == nil && status == 0 && e == .Invalid_Input)
+http_execute_rejects_invalid_bounds_and_header_injection :: proc(t: ^testing.T) {
+	base := HTTP_Request {
+		method     = "GET",
+		url        = "https://127.0.0.1:9/",
+		timeout_ms = 1000,
 	}
-
+	for bound in ([]int{-1, S3_GET_BYTES_MAX + 1}) {
+		request := base
+		request.response_bytes_max = bound
+		body, result := http_execute_default(request)
+		testing.expect(t, body == nil && result.status == 0 && result.error.kind == .Invalid_Config)
+	}
+	for timeout in ([]i64{0, S3_GET_TIMEOUT_MS + 1}) {
+		request := base
+		request.timeout_ms = timeout
+		body, result := http_execute_default(request)
+		testing.expect(t, body == nil && result.status == 0 && result.error.kind == .Invalid_Config)
+	}
 	for header in ([]HTTP_Header{{name = "", value = "empty-name"}, {name = "x", value = "value\r\nInjected: yes"}, {name = "x", value = "value\x00"}}) {
-		body, status, e := s3_get_native("invalid-url", {header}, 1000, 8, context.allocator)
-		testing.expect(t, body == nil && status == 0 && e == .Invalid_Input)
+		request := base
+		one := [1]HTTP_Header{header}
+		request.headers = one[:]
+		body, result := http_execute_default(request)
+		testing.expect(t, body == nil && result.status == 0 && result.error.kind == .Invalid_Header)
 	}
-
-	headers: [S3_GET_HEADERS_MAX + 1]HTTP_Header
-	body, status, e := s3_get_native("invalid-url", headers[:], 1000, 8, context.allocator)
-	testing.expect(t, body == nil && status == 0 && e == .Invalid_Input)
-	fmt.println("S3 GET failure bodies released by the caller allocator; native input rejected before I/O")
 }
 
 @(test)
-s3_get_native_trusts_the_platform_roots :: proc(t: ^testing.T) {
-	config := s3_get_native_config(1000, 0)
+http_execute_trusts_platform_roots_until_a_ca_file_is_set :: proc(t: ^testing.T) {
+	request := HTTP_Request {
+		method     = "GET",
+		url        = "https://example.com/",
+		timeout_ms = 1000,
+	}
+	config := http_execute_config(request, true)
 	testing.expect(t, config.tls.roots == nil, "nil roots are the platform's roots")
 	testing.expect(t, config.tls.client_credentials == nil && config.tls.session_cache == nil)
-	testing.expect_value(t, config.max_body_size, 1)
+	testing.expect_value(t, config.max_body_size, HTTP_RESPONSE_LIMIT)
 	testing.expect(t, !config.allow_http && config.max_redirects == 0 && !config.http3)
+	request.response_bytes_max = 1
+	config = http_execute_config(request, true)
+	testing.expect_value(t, config.max_body_size, 1)
 }
 
 S3_Observer_Record :: struct {
@@ -859,7 +875,7 @@ s3_observer_counts_a_missing_object_as_an_answer :: proc(t: ^testing.T) {
 		testing.expect_value(t, s3_observer_record.failures, item.failures)
 	}
 
-	_, e := s3_get(config, credentials, "", 8, allocator = context.allocator, execute = s3_get_fixture_execute)
+	_, e := s3_get(config, credentials, "", 8, allocator = context.allocator, http_execute = s3_get_fixture_execute)
 	testing.expect_value(t, e, S3_Get_Error.Invalid_Input)
 	testing.expect_value(t, s3_observer_record.calls, len(cases))
 
@@ -906,21 +922,18 @@ s3_endpoint_is_a_host_and_port_only :: proc(t: ^testing.T) {
 }
 
 @(test)
-s3_get_refuses_a_private_ca_on_the_native_executor :: proc(t: ^testing.T) {
+s3_get_passes_ca_file_to_the_executor :: proc(t: ^testing.T) {
 	// The blocking calls report to the process-wide observer, which other tests count.
 	sync.mutex_lock(&aws_test_http_mutex)
 	defer sync.mutex_unlock(&aws_test_http_mutex)
 	context.allocator = context.temp_allocator
 	config := S3_REQUEST_FIXTURE_CONFIG
 	config.ca_file = "private-ca.pem"
-	// Refused before any connection: the native path would trust the system roots.
-	_, native := s3_get(config, S3_REQUEST_FIXTURE_CREDENTIALS, "key", 8)
-	testing.expect_value(t, native, S3_Get_Error.Invalid_Input)
-	// An injected executor owns its own trust.
 	s3_sent = {}
-	_, injected := s3_get(config, S3_REQUEST_FIXTURE_CREDENTIALS, "key", 8, execute = s3_sent_get)
+	_, injected := s3_get(config, S3_REQUEST_FIXTURE_CREDENTIALS, "key", 8, http_execute = s3_sent_get)
 	testing.expect_value(t, injected, S3_Get_Error.None)
 	testing.expect_value(t, s3_sent.method, "GET")
+	testing.expect_value(t, s3_sent.ca_file, "private-ca.pem")
 }
 
 @(test)

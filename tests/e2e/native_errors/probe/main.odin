@@ -59,7 +59,7 @@ main :: proc() {
 	}
 
 	expected_ok := status >= 200 && status < 300
-	passed := result.status == int(status) && result.ok == expected_ok
+	passed := result.status == int(status) && (result.error == .None) == expected_ok
 
 	if os.args[5] == "response" {
 		passed = passed && result.status != 0 && result.error == aws.s3_status_error(int(status))
@@ -78,7 +78,7 @@ main :: proc() {
 	observation := struct {
 		passed, ok, transport_ok: bool,
 		status:                   int,
-	}{passed, result.ok, result.status != 0, result.status}
+	}{passed, result.error == .None, result.status != 0, result.status}
 	data, error := json.marshal(observation)
 	assert(error == nil)
 	defer delete(data)

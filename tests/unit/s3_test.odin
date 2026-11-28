@@ -59,13 +59,13 @@ s3_operations_use_injected_http_without_network :: proc(t: ^testing.T) {
 	}
 
 	result := s3_put(config, credentials, "a b", transmute([]u8)state.body, "text/plain", http_execute = aws_test_http)
-	testing.expect(t, result.ok && result.status == 200 && state.calls == 1)
+	testing.expect(t, result.error == .None && result.status == 200 && state.calls == 1)
 	state.method = "DELETE"
 	state.body = ""
 	result = s3_delete(config, credentials, "a b", http_execute = aws_test_http)
-	testing.expect(t, result.ok && state.calls == 2)
+	testing.expect(t, result.error == .None && state.calls == 2)
 	result = s3_put(config, {}, "a b", nil, "text/plain", http_execute = aws_test_http)
-	testing.expect(t, !result.ok && state.calls == 2, "invalid credentials never reach HTTP")
+	testing.expect(t, result.error != .None && state.calls == 2, "invalid credentials never reach HTTP")
 
 	directory, error := os.make_directory_temp("", "aws-upload-*", context.allocator)
 
@@ -82,7 +82,7 @@ s3_operations_use_injected_http_without_network :: proc(t: ^testing.T) {
 	state.method = "PUT"
 	state.file_body = true
 	result = s3_put_file(config, credentials, "a b", path, "text/plain", http_execute = aws_test_http)
-	testing.expect(t, result.ok && state.calls == 3)
+	testing.expect(t, result.error == .None && state.calls == 3)
 }
 
 S3_Time_Fixture :: struct {
@@ -180,7 +180,7 @@ s3_at_operations_emit_deterministic_signed_wire_and_preserve_outcomes :: proc(t:
 	)
 	testing.expect(
 		t,
-		!result.ok &&
+		result.error != .None &&
 		result.status == 503 &&
 		result.error == .Unavailable &&
 		result.effect == .Response_Received &&
@@ -195,13 +195,13 @@ s3_at_operations_emit_deterministic_signed_wire_and_preserve_outcomes :: proc(t:
 	fixture.method = "DELETE"
 	fixture.signature = "703c365c9e031e61271a08e36dc622e00f12493b12901d9cf725e8f7f01f942b"
 	result = s3_delete(config, credentials, "a b/c+d", now, s3_exact_http)
-	testing.expect(t, result.ok && result.status == 204 && fixture.calls == 2)
+	testing.expect(t, result.error == .None && result.status == 204 && fixture.calls == 2)
 	// HEAD goes through the generic signing seam; there is no blocking HEAD call. The
 	// callback is the whole executor, so no socket is opened.
 	fixture.method = "HEAD"
 	fixture.signature = "fdd51dae18ee3b7b2f9a6fe56ccec529798be849c3d8f94093884fec89aaf4d2"
 	result = s3_object_request_at(config, credentials, "HEAD", "a b/c+d", nil, "", now, http_execute = s3_exact_http)
-	testing.expect(t, result.ok && fixture.calls == 3)
+	testing.expect(t, result.error == .None && fixture.calls == 3)
 	directory, error := os.make_directory_temp("", "aws-at-*", context.allocator)
 	assert(error == nil)
 	defer delete(directory)
@@ -214,9 +214,9 @@ s3_at_operations_emit_deterministic_signed_wire_and_preserve_outcomes :: proc(t:
 	fixture.signature = "ed63c9a16fbbdfc2127f409b79ffce52deaaea62ab8d39048ca5fc8d256e5b26"
 	fixture.file = true
 	result = s3_put_file(config, credentials, "a b/c+d", path, "text/plain", now, s3_exact_http)
-	testing.expect(t, result.ok && fixture.calls == 4)
+	testing.expect(t, result.error == .None && fixture.calls == 4)
 	result = s3_put(config, {}, "a b/c+d", nil, "", now, s3_exact_http)
-	testing.expect(t, !result.ok && fixture.calls == 4)
+	testing.expect(t, result.error != .None && fixture.calls == 4)
 	// Consumers store these procedures in variables of these exact types: keep the parameters.
 	put: proc(_: S3_Config, _: AWS_Credentials, _: string, _: []u8, _: string, _: time.Time, _: HTTP_Execute) -> S3_Result =
 		s3_put
@@ -436,11 +436,11 @@ s3_request_builders_sign_exactly_what_the_blocking_calls_send :: proc(t: ^testin
 		case "PUT":
 			request, built = s3_put_request(config, credentials, S3_REQUEST_FIXTURE_KEY, transmute([]u8)payload, "", now)
 			sent := s3_put(config, credentials, S3_REQUEST_FIXTURE_KEY, transmute([]u8)payload, "", now, s3_sent_http)
-			testing.expect(t, sent.ok)
+			testing.expect(t, sent.error == .None)
 		case "DELETE":
 			request, built = s3_delete_request(config, credentials, S3_REQUEST_FIXTURE_KEY, now)
 			sent := s3_delete(config, credentials, S3_REQUEST_FIXTURE_KEY, now, s3_sent_http)
-			testing.expect(t, sent.ok)
+			testing.expect(t, sent.error == .None)
 		case "GET":
 			request, built = s3_get_request(config, credentials, S3_REQUEST_FIXTURE_KEY, now)
 			_, failure := s3_get(config, credentials, S3_REQUEST_FIXTURE_KEY, 8, now, http_execute = s3_sent_get)
@@ -822,17 +822,17 @@ s3_observer_reports_sent_requests_and_their_outcome :: proc(t: ^testing.T) {
 	aws_test_http_state = &state
 	defer aws_test_http_state = nil
 	result := s3_delete(config, credentials, "a b", http_execute = aws_test_http)
-	testing.expect(t, result.ok)
+	testing.expect(t, result.error == .None)
 	testing.expect_value(t, s3_observer_record, S3_Observer_Record{calls = 1})
 
 	state.status = 503
 	state.ok = false
 	result = s3_delete(config, credentials, "a b", http_execute = aws_test_http)
-	testing.expect(t, !result.ok)
+	testing.expect(t, result.error != .None)
 	testing.expect_value(t, s3_observer_record, S3_Observer_Record{calls = 2, failures = 1})
 
 	result = s3_delete(config, {}, "a b", http_execute = aws_test_http)
-	testing.expect(t, !result.ok && state.calls == 2, "invalid credentials never reach HTTP")
+	testing.expect(t, result.error != .None && state.calls == 2, "invalid credentials never reach HTTP")
 	testing.expect_value(t, s3_observer_record.calls, 2)
 }
 
@@ -1025,7 +1025,7 @@ a_file_upload_without_its_digest_is_not_sent :: proc(t: ^testing.T) {
 		7,
 		http_execute = s3_sent_http,
 	)
-	testing.expect(t, !result.ok)
+	testing.expect(t, result.error != .None)
 	testing.expect_value(t, s3_sent.method, "")
 }
 
@@ -1132,7 +1132,7 @@ s3_put_file_hashes_files_larger_than_its_buffer :: proc(t: ^testing.T) {
 	config := S3_Config{bucket = "examplebucket", region = "us-east-1"}
 	s3_validation_count = {}
 	result := s3_put_file(config, credentials, "big", path, "text/plain", http_execute = s3_validation_http)
-	testing.expect(t, result.ok)
+	testing.expect(t, result.error == .None)
 	testing.expect_value(t, s3_validation_count.calls, 1)
 	testing.expect_value(t, s3_validation_count.upload_size, i64(SIZE))
 	testing.expect_value(t, s3_validation_count.digest, string(expected))
@@ -1187,13 +1187,13 @@ put_timeout_follows_body_size :: proc(t: ^testing.T) {
 		s3_timeout_probe = {}
 		result := s3_put(config, credentials, "key", body, "text/plain", http_execute = s3_timeout_http)
 		delete(body)
-		testing.expect(t, result.ok && s3_timeout_probe.calls == 1)
+		testing.expect(t, result.error == .None && s3_timeout_probe.calls == 1)
 		testing.expect_value(t, s3_timeout_probe.timeout_ms, size.timeout)
 	}
 
 	s3_timeout_probe = {}
 	result := s3_delete(config, credentials, "key", http_execute = s3_timeout_http)
-	testing.expect(t, result.ok && s3_timeout_probe.calls == 1)
+	testing.expect(t, result.error == .None && s3_timeout_probe.calls == 1)
 	testing.expect_value(t, s3_timeout_probe.timeout_ms, 15000)
 
 	directory, error := os.make_directory_temp("", "aws-upload-*", context.allocator)
@@ -1209,7 +1209,7 @@ put_timeout_follows_body_size :: proc(t: ^testing.T) {
 	testing.expect(t, os.write_entire_file(path, "payload") == nil)
 	s3_timeout_probe = {}
 	result = s3_put_file(config, credentials, "key", path, "text/plain", http_execute = s3_timeout_http)
-	testing.expect(t, result.ok && s3_timeout_probe.calls == 1)
+	testing.expect(t, result.error == .None && s3_timeout_probe.calls == 1)
 	testing.expect_value(t, s3_timeout_probe.timeout_ms, 120000)
 }
 
@@ -1241,16 +1241,16 @@ put_and_delete_report_typed_outcomes :: proc(t: ^testing.T) {
 		want:   S3_Result,
 	}
 	cases := []Case {
-		{{status = 200, ok = true, transport_ok = true}, {200, true, .None, .Response_Received}},
-		{{status = 403, transport_ok = true}, {403, false, .Rejected, .Response_Received}},
-		{{status = 404, transport_ok = true}, {404, false, .Not_Found, .Response_Received}},
-		{{status = 503, transport_ok = true}, {503, false, .Unavailable, .Response_Received}},
-		{{status = 429, transport_ok = true}, {429, false, .Unavailable, .Response_Received}},
-		{{status = 200, ok = false}, {200, false, .Unavailable, .Response_Received}},
-		{{status = 0, error = {kind = .IO_Failed, write_effect = .Unknown}}, {0, false, .Unavailable, .Unknown}},
-		{{status = 0, error = {kind = .Invalid_Config, write_effect = .Not_Sent}}, {0, false, .Invalid_Input, .Not_Sent}},
-		{{status = 0, error = {kind = .TLS_Failed, tls_error = .Unknown_CA, write_effect = .Not_Sent}}, {0, false, .Rejected, .Not_Sent}},
-		{{status = 0}, {0, false, .Unavailable, .Unknown}},
+		{{status = 200, ok = true, transport_ok = true}, {200, .None, .Response_Received}},
+		{{status = 403, transport_ok = true}, {403, .Rejected, .Response_Received}},
+		{{status = 404, transport_ok = true}, {404, .Not_Found, .Response_Received}},
+		{{status = 503, transport_ok = true}, {503, .Unavailable, .Response_Received}},
+		{{status = 429, transport_ok = true}, {429, .Unavailable, .Response_Received}},
+		{{status = 200, ok = false}, {200, .Unavailable, .Response_Received}},
+		{{status = 0, error = {kind = .IO_Failed, write_effect = .Unknown}}, {0, .Unavailable, .Unknown}},
+		{{status = 0, error = {kind = .Invalid_Config, write_effect = .Not_Sent}}, {0, .Invalid_Input, .Not_Sent}},
+		{{status = 0, error = {kind = .TLS_Failed, tls_error = .Unknown_CA, write_effect = .Not_Sent}}, {0, .Rejected, .Not_Sent}},
+		{{status = 0}, {0, .Unavailable, .Unknown}},
 	}
 	for c in cases {
 		fixture.result = c.answer

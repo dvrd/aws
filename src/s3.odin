@@ -54,12 +54,12 @@ S3_Write_Effect :: enum u8 {
 	Response_Received,
 }
 
-// The outcome of a PUT or DELETE. status is 0 when no answer arrived; ok is error == .None.
-// A 2xx whose body could not be read is Unavailable with Response_Received: S3 stored the
-// object, and a retry is safe because PUT and DELETE are idempotent.
+// The outcome of a PUT or DELETE. status is 0 when no answer arrived. Success is
+// error == .None. A 2xx whose body could not be read is Unavailable with
+// Response_Received: S3 stored the object, and a retry is safe because PUT and
+// DELETE are idempotent.
 S3_Result :: struct {
 	status: int,
-	ok:     bool,
 	error:  S3_Error,
 	effect: S3_Write_Effect,
 }
@@ -345,7 +345,7 @@ s3_object_request_at :: proc(
 		effect = .Not_Sent if result.error.write_effect == .Not_Sent else .Unknown
 	}
 	s3_observe(started, error == .None)
-	return {status = result.status, ok = error == .None, error = error, effect = effect}
+	return {status = result.status, error = error, effect = effect}
 }
 
 // Validates and signs one object request without sending it. digest is the hex

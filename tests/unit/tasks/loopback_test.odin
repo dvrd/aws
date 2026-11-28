@@ -4,8 +4,6 @@ import "core:fmt"
 import "core:os"
 import "core:testing"
 
-// Unit tests of cmd/tasks/loopback.odin.
-
 @(test)
 loopback_options_are_checked_before_anything_is_built :: proc(t: ^testing.T) {
 	context.allocator = context.temp_allocator

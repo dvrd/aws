@@ -5,7 +5,6 @@ import "core:mem"
 import "core:os"
 import "core:testing"
 
-// Unit tests of src/read.odin.
 Read_Test_Allocator :: struct {
 	backing:             mem.Allocator,
 	path:                string,

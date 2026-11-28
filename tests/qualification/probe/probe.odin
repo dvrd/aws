@@ -10,7 +10,7 @@ import "core:time"
 PAYLOAD_PREFIX :: "odin-aws-qualification:"
 Probe_Executors :: struct {
 	write: aws.HTTP_Execute,
-	get:   aws.S3_Get_Execute,
+	get:   aws.HTTP_Execute,
 }
 
 SES_Capture :: struct {
@@ -104,7 +104,7 @@ object_read :: proc(
 ) -> Result {
 	result := result_start()
 	body: []u8
-	error: aws.S3_Get_Error
+	error: aws.S3_Error
 	capture := S3_Read_Observation {
 		execute = executors.get,
 		data    = context.user_ptr,
@@ -112,7 +112,7 @@ object_read :: proc(
 	previous := context.user_ptr
 	context.user_ptr = &capture
 	defer context.user_ptr = previous
-	body, error = aws.s3_get(config, credentials, key, 1024, execute = observed_get)
+	body, error = aws.s3_get(config, credentials, key, 1024, http_execute = observed_get)
 	defer delete(body)
 	result.s3_kind = error
 	result.read_status, result.read_error_code = capture.status, capture.code
@@ -190,7 +190,7 @@ object_put :: proc(
 		outcome = aws.s3_put(config, credentials, key, transmute([]u8)expected, "text/plain", http_execute = executors.write)
 	}
 	effect := effect_of(outcome)
-	if !outcome.ok || outcome.status < 200 || outcome.status > 299 {
+	if outcome.error != .None || outcome.status < 200 || outcome.status > 299 {
 		return {
 			reason = .Put_Failed,
 			put_effect = effect,
@@ -232,7 +232,7 @@ object_delete :: proc(
 		outcome = aws.s3_delete(config, credentials, key, http_execute = executors.write)
 	}
 	effect := effect_of(outcome)
-	if !outcome.ok || outcome.status < 200 || outcome.status > 299 {
+	if outcome.error != .None || outcome.status < 200 || outcome.status > 299 {
 		return {
 			reason = .Delete_Failed,
 			delete_effect = effect,

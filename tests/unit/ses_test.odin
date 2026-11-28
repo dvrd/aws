@@ -6,7 +6,6 @@ import "core:sync"
 import "core:testing"
 import "core:time"
 
-// Unit tests of src/ses.odin.
 @(test)
 ses_operation_uses_injected_http_and_preserves_outcomes :: proc(t: ^testing.T) {
 	sync.mutex_lock(&aws_test_http_mutex)
@@ -49,7 +48,11 @@ ses_operation_uses_injected_http_and_preserves_outcomes :: proc(t: ^testing.T) {
 	// must never be reported as Unavailable (which invites a resend).
 	state.status = 200
 	state.ok = false
-	testing.expect_value(t, ses_send(config, credentials, "subject", "body", time.Time{}, aws_test_http), .Invalid_Response)
+	testing.expect_value(
+		t,
+		ses_send(config, credentials, "subject", "body", time.Time{}, aws_test_http),
+		.Invalid_Response,
+	)
 	testing.expect_value(t, state.calls, 5)
 
 	ses_validation = {}
@@ -69,9 +72,9 @@ ses_validation: SES_Validation
 
 ses_validation_http :: proc(request: HTTP_Request) -> ([]u8, HTTP_Result) {
 	ses_validation.calls += 1
-	for line in request.headers {
-		if strings.has_prefix(line, "x-amz-security-token: ") {
-			ses_validation.token = strings.clone(line[len("x-amz-security-token: "):], context.temp_allocator)
+	for header in request.headers {
+		if header.name == "x-amz-security-token" {
+			ses_validation.token = strings.clone(header.value, context.temp_allocator)
 		}
 	}
 	return transmute([]u8)string(`{"MessageId":"m"}`), {status = 200, ok = true, transport_ok = true}
@@ -160,10 +163,11 @@ ses_keeps_the_same_shared_sigv4_owner_with_its_service_scope :: proc(t: ^testing
 		transmute([]u8)string(`{"fixture":true}`),
 	)
 	testing.expect_value(t, len(headers), 3)
+	testing.expect_value(t, headers[2].name, "Authorization")
 	testing.expect_value(
 		t,
-		headers[2],
-		"Authorization: AWS4-HMAC-SHA256 Credential=AKIAIOSFODNN7EXAMPLE/20130524/us-east-1/ses/aws4_request, SignedHeaders=content-type;host;x-amz-date, Signature=e99a4c5a7187beeb1818b101c484bbee3869e6b24eac0d093e2111c1a4ce0153",
+		headers[2].value,
+		"AWS4-HMAC-SHA256 Credential=AKIAIOSFODNN7EXAMPLE/20130524/us-east-1/ses/aws4_request, SignedHeaders=content-type;host;x-amz-date, Signature=e99a4c5a7187beeb1818b101c484bbee3869e6b24eac0d093e2111c1a4ce0153",
 	)
 }
 
@@ -177,9 +181,9 @@ ses_hardening: SES_Hardening
 ses_hardening_mutex: sync.Mutex
 
 ses_hardening_http :: proc(request: HTTP_Request) -> ([]u8, HTTP_Result) {
-	for line in request.headers {
-		if strings.has_prefix(line, "x-amz-date: ") {
-			ses_hardening.date = strings.clone(line[len("x-amz-date: "):], context.temp_allocator)
+	for header in request.headers {
+		if header.name == "x-amz-date" {
+			ses_hardening.date = strings.clone(header.value, context.temp_allocator)
 		}
 	}
 	return transmute([]u8)string(`{"MessageId":"fixture-message"}`), {status = ses_hardening.status, ok = ses_hardening.status == 200, transport_ok = true}
@@ -199,7 +203,11 @@ ses_signs_with_the_current_time_and_treats_every_answer_as_acknowledged :: proc(
 	ses_hardening = {
 		status = 200,
 	}
-	testing.expect_value(t, ses_send(config, credentials, "subject", "body", time.Time{}, ses_hardening_http), SES_Error.None)
+	testing.expect_value(
+		t,
+		ses_send(config, credentials, "subject", "body", time.Time{}, ses_hardening_http),
+		SES_Error.None,
+	)
 	after := s3_timestamp(time.now())
 	testing.expect(t, ses_hardening.date >= before && ses_hardening.date <= after, "the zero time signs with the current time")
 

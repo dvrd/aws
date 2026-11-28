@@ -32,12 +32,12 @@ native_errors_command :: proc(arguments: []string) -> int {
 		append(&command, compiler(), "build")
 		append(&command, ..build)
 		append(&command, ..SANITIZED_FLAGS)
-		if code := run(command[:], timeout = BUILD_TIMEOUT); code != 0 {
+		if code := run(command[:], timeout = task_timeout(BUILD_TIMEOUT)); code != 0 {
 			return code
 		}
 	}
 	command := make([dynamic]string)
 	append(&command, driver, "--probe", probe)
 	append(&command, ..arguments)
-	return run(command[:], timeout = RUN_TIMEOUT)
+	return run(command[:], timeout = task_timeout(RUN_TIMEOUT))
 }

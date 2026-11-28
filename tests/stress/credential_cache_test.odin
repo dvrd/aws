@@ -9,7 +9,6 @@ import "core:testing"
 import "core:thread"
 import "core:time"
 
-// Concurrency stress of the credential cache.
 // Many readers against one refresher. Each generation is a distinct triple, so a
 // lease that mixed two generations, or outlived its storage, shows as a mismatch.
 Credential_Stress :: struct {

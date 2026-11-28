@@ -4,23 +4,18 @@ import "core:crypto/hash"
 import "core:encoding/hex"
 import "core:fmt"
 import "core:io"
-import "core:mem"
 import "core:os"
 import "core:strings"
 import "core:sync"
 import "core:time"
 import "shared:surf"
 
-// Without an endpoint the request goes to AWS: https://<bucket>.s3.<region>...,
-// or path style (https://s3.<region>.../<bucket>/) when path_style is set or the
-// bucket name contains a dot, which AWS's wildcard certificate cannot cover.
+// Without an endpoint the request goes to https://<bucket>.s3.<region>..., or path style
+// when path_style is set or the bucket has a dot, which AWS's wildcard certificate cannot cover.
 //
-// endpoint replaces the AWS origin for an isolated peer, a compatible store or the
-// bucket's own domain. It is "https://" and a lower-case host with an optional
-// port other than 443, and is signed and sent exactly as written. The bucket is
-// added to the path only when path_style is set; otherwise the endpoint is taken
-// to be the bucket's own origin, dotted name or not. ca_file is a private CA for
-// that endpoint.
+// endpoint replaces the AWS origin: "https://" and a lower-case host with an optional port
+// other than 443, signed and sent as written. The bucket goes into its path only with
+// path_style. ca_file is a private CA for that endpoint.
 S3_Config :: struct {
 	bucket, region:    string,
 	endpoint, ca_file: string,
@@ -31,11 +26,9 @@ AWS_Credentials :: struct {
 	access_key, secret_key, session_token: string,
 }
 
-// Optional process-wide observer of S3 object requests (put, delete and get) for
-// application metrics. started is the tick taken before the request was sent; ok
-// is false when S3 gave no expected answer. A GET answered 404 is ok: a missing
-// object is a valid answer, not a provider failure. Requests rejected before
-// sending are not observed. It runs on the requesting thread and must not block.
+// Optional process-wide observer of S3 PUT, DELETE and GET, for metrics. started is the
+// tick before sending; ok is false when S3 gave no expected answer (a GET's 404 is ok).
+// Requests rejected before sending are not observed. Runs on the requesting thread; must not block.
 S3_Observer :: #type proc(started: time.Tick, ok: bool)
 
 @(private)
@@ -61,14 +54,12 @@ S3_Write_Effect :: enum u8 {
 	Response_Received,
 }
 
-// The outcome of a PUT or DELETE. status is S3's HTTP status, 0 when no answer
-// arrived; ok is error == .None. A 2xx answer whose body could not be read or
-// copied is Unavailable with effect Response_Received: S3 did store the object
-// but the caller cannot know, and a retry is safe because PUT and DELETE are
-// idempotent.
+// The outcome of a PUT or DELETE. status is 0 when no answer arrived. Success is
+// error == .None. A 2xx whose body could not be read is Unavailable with
+// Response_Received: S3 stored the object, and a retry is safe because PUT and
+// DELETE are idempotent.
 S3_Result :: struct {
 	status: int,
-	ok:     bool,
 	error:  S3_Error,
 	effect: S3_Write_Effect,
 }
@@ -86,36 +77,59 @@ load_s3_config :: proc() -> S3_Config {
 	return config
 }
 
-s3_config_error :: proc(config: S3_Config) -> string {
+// Why a configuration cannot sign a request. Not_Configured is an empty bucket:
+// S3 is not in use, and the string wrapper reports it as no error.
+S3_Config_Error :: enum {
+	None,
+	Not_Configured,
+	Bucket_Or_Region_Missing,
+	Invalid_Bucket,
+	Invalid_Region,
+	Invalid_Endpoint,
+}
+
+s3_config_check :: proc(config: S3_Config) -> S3_Config_Error {
 	if config.bucket == "" {
-		return ""
+		return .Not_Configured
 	}
-
 	if len(config.bucket) < 3 || len(config.bucket) > 63 || config.region == "" {
-		return "S3 requires AWS_S3_BUCKET and AWS_REGION"
+		return .Bucket_Or_Region_Missing
 	}
-
 	for ch in config.bucket {
 		if !is_lower(ch) && !is_digit(ch) && ch != '-' && ch != '.' {
-			return "Invalid S3 bucket name"
+			return .Invalid_Bucket
 		}
 	}
-
 	for ch in config.region {
 		if !region_char_valid(ch) {
-			return "Invalid AWS region"
+			return .Invalid_Region
 		}
 	}
-
 	if config.endpoint != "" {
-		if !strings.has_prefix(config.endpoint, "https://") || len(config.endpoint) <= 8 {
-			return "S3 endpoint must be an HTTPS origin"
-		}
-		if !s3_endpoint_authority_valid(config.endpoint[8:]) {
-			return "S3 endpoint must be an HTTPS origin"
+		if !strings.has_prefix(config.endpoint, "https://") ||
+		   len(config.endpoint) <= 8 ||
+		   !s3_endpoint_authority_valid(config.endpoint[8:]) {
+			return .Invalid_Endpoint
 		}
 	}
+	return .None
+}
 
+// The English form of s3_config_check, kept for callers that match these strings.
+// New code uses s3_config_check. This wrapper will be removed once those callers move.
+s3_config_error :: proc(config: S3_Config) -> string {
+	switch s3_config_check(config) {
+	case .None, .Not_Configured:
+		return ""
+	case .Bucket_Or_Region_Missing:
+		return "S3 requires AWS_S3_BUCKET and AWS_REGION"
+	case .Invalid_Bucket:
+		return "Invalid S3 bucket name"
+	case .Invalid_Region:
+		return "Invalid AWS region"
+	case .Invalid_Endpoint:
+		return "S3 endpoint must be an HTTPS origin"
+	}
 	return ""
 }
 
@@ -186,9 +200,8 @@ region_char_valid :: proc(ch: rune) -> bool {
 	return is_lower(ch) || is_digit(ch) || ch == '-'
 }
 
-// Keys are sent as given: "../" and other path segments reach S3 literally.
-// Validating a key that comes from outside is the caller's job, and s3_key_strict
-// is a check a caller can opt into.
+// Keys are sent as given: "../" reaches S3 literally. Callers validate keys from outside
+// input, for example with s3_key_strict.
 
 // The timeout of a PUT or DELETE: 15 s plus 1 s per whole MiB of body, at most
 // Surf's 120 s. A file upload gets 120 s.
@@ -196,6 +209,8 @@ region_char_valid :: proc(ch: rune) -> bool {
 S3_REQUEST_TIMEOUT_MS :: 15000
 @(private)
 S3_REQUEST_TIMEOUT_MAX_MS :: 120000
+#assert(S3_REQUEST_TIMEOUT_MS <= S3_REQUEST_TIMEOUT_MAX_MS)
+#assert(S3_REQUEST_TIMEOUT_MAX_MS <= HTTP_TIMEOUT_MAX_MS)
 
 @(private)
 s3_request_timeout :: proc(body_size: i64, file: bool) -> i64 {
@@ -205,11 +220,8 @@ s3_request_timeout :: proc(body_size: i64, file: bool) -> i64 {
 	return min(S3_REQUEST_TIMEOUT_MS + (body_size / (1 << 20)) * 1000, S3_REQUEST_TIMEOUT_MAX_MS)
 }
 
-// The outcome is in S3_Result.error. Blocks the calling thread until S3 answers or its timeout passes: 15 seconds
-// plus 1 second per MiB of body, at most 120 seconds. Not for an
-// event-loop thread: build the request with s3_put_request and send it through
-// the server's own transport instead.
-// now is the signing time; the zero time means time.now().
+// Blocks until S3 answers or 15 s plus 1 s per MiB pass, at most 120 s. On an event loop,
+// sign with s3_put_request and send through your own transport. A zero now means time.now().
 s3_put :: proc(
 	config: S3_Config,
 	credentials: AWS_Credentials,
@@ -231,11 +243,8 @@ s3_put :: proc(
 	)
 }
 
-// Stream a file with a fixed buffer, avoiding an archive-sized allocation.
-// The outcome is in S3_Result.error; an unreadable file is Invalid_Input.
-// Blocks the calling thread while it hashes the file and then for up to 120
-// seconds of upload. Not for an event-loop thread, and it has no request builder:
-// run it on a worker.
+// Streams a file through a fixed buffer; an unreadable file is Invalid_Input. Blocks while
+// it hashes the file and then up to 120 s, with no request builder: run it on a worker.
 s3_put_file :: proc(
 	config: S3_Config,
 	credentials: AWS_Credentials,
@@ -285,8 +294,7 @@ s3_put_file :: proc(
 	)
 }
 
-// The outcome is in S3_Result.error. Blocks the calling thread until S3 answers or 15 seconds pass. Not for an
-// event-loop thread: use s3_delete_request there.
+// Blocks until S3 answers or 15 s pass. On an event loop, use s3_delete_request.
 s3_delete :: proc(
 	config: S3_Config,
 	credentials: AWS_Credentials,
@@ -360,7 +368,7 @@ s3_object_request_at :: proc(
 		effect = .Not_Sent if result.error.write_effect == .Not_Sent else .Unknown
 	}
 	s3_observe(started, error == .None)
-	return {status = result.status, ok = error == .None, error = error, effect = effect}
+	return {status = result.status, error = error, effect = effect}
 }
 
 // Validates and signs one object request without sending it. digest is the hex
@@ -376,7 +384,7 @@ s3_object_sign :: proc(
 	digest: string = "",
 ) -> (
 	url: string,
-	headers: []string,
+	headers: []HTTP_Header,
 	ok: bool,
 ) {
 	if !s3_input_valid(config, credentials, key) || strings.contains_any(content_type, "\r\n\x00") {
@@ -396,8 +404,14 @@ s3_object_sign :: proc(
 	stamp_buffer: [S3_TIMESTAMP_BYTES_MAX]u8
 	stamp := s3_timestamp_write(stamp_buffer[:], now)
 
-	// The url and every header line share one buffer.
-	size := s3_location_size(config, key) + s3_object_headers_size(config, credentials, payload_digest, stamp, content_type)
+	// The url and every header value share one buffer.
+	size := s3_location_size(config, key) + s3_object_headers_size(
+		config,
+		credentials,
+		payload_digest,
+		stamp,
+		content_type,
+	)
 	builder, builder_error := strings.builder_make_len_cap(0, size, context.temp_allocator)
 	if builder_error != nil {
 		return
@@ -416,26 +430,24 @@ s3_object_sign :: proc(
 		stamp,
 		content_type,
 	) or_return
+	// Growth would have moved the buffer under host, path and the header values.
+	assert(strings.builder_len(builder) <= size, "s3_object_sign wrote more than it reserved")
 	return strings.to_string(builder)[:path_end], headers, true
 }
 
 // The checks every signed S3 request makes before anything is built.
 @(private)
 s3_input_valid :: proc(config: S3_Config, credentials: AWS_Credentials, key: string) -> bool {
-	return aws_credentials_valid(credentials) && s3_config_error(config) == "" && config.bucket != "" && key != ""
+	return aws_credentials_valid(credentials) && s3_config_check(config) == .None && key != ""
 }
 
-// One signed request for a transport the caller owns, such as an async client.
-// Building one does no I/O. headers holds only what was signed plus Authorization:
-// no Host, Content-Length, Expect or anything else an HTTP client sets itself, so
-// the client must send Host exactly as it appears in url.
+// One signed request for a transport the caller owns; building it does no I/O. headers hold
+// what was signed plus Authorization, nothing an HTTP client sets itself: send Host exactly
+// as it appears in url.
 //
-// url and headers borrow context.temp_allocator and body borrows the caller's
-// bytes: hand the request to a transport that copies it before either is
-// released. The signature is bound to the signing time, so build a new request
-// for a late retry instead of keeping this one. The caller's transport supplies
-// the timeout and the trust for S3_Config.ca_file, and reports the outcome
-// through s3_observe if the observer should see it.
+// url and headers borrow context.temp_allocator and body the caller's bytes, so the
+// transport must copy them. The signature is bound to its time: rebuild for a late retry.
+// The transport supplies the timeout and ca_file's trust, and calls s3_observe if wanted.
 S3_Request :: struct {
 	method:  string, // "GET", "HEAD", "PUT" or "DELETE"
 	url:     string,
@@ -502,10 +514,9 @@ s3_head_request :: proc(
 
 S3_KEY_BYTES_MAX :: 1024 // S3's own limit on a key
 
-// A strict check for keys built from outside input, for callers that opt in: no
-// empty key, nothing above S3's 1024 bytes, no control characters, and no empty,
-// "." or ".." segment (so no leading, trailing or doubled slash). The request
-// procs do not apply it, because S3 itself accepts such keys.
+// An opt-in check for keys from outside input: 1 to 1024 bytes, no control characters,
+// and no empty, "." or ".." segment (so no leading, trailing or doubled slash). The request
+// procs do not apply it, because S3 accepts such keys.
 s3_key_strict :: proc(key: string) -> bool {
 	if key == "" || len(key) > S3_KEY_BYTES_MAX {
 		return false
@@ -534,7 +545,7 @@ s3_request :: proc(
 	request: S3_Request,
 	ok: bool,
 ) {
-	url, lines := s3_object_sign(
+	url, headers := s3_object_sign(
 		config,
 		credentials,
 		method,
@@ -543,44 +554,15 @@ s3_request :: proc(
 		content_type,
 		now,
 	) or_return
-	fields, allocation_error := make([]S3_Header, len(lines), context.temp_allocator)
-	if allocation_error != nil {
-		return
-	}
-	count := s3_header_fields(lines, fields) or_return
-	return {method = method, url = url, headers = fields[:count], body = body}, true
+	return {method = method, url = url, headers = headers, body = body}, true
 }
 
-// Splits "Name: value" lines into fields. A line with an empty value is dropped:
-// "Expect:" only switches off a default of the buffered client.
-@(private)
-s3_header_fields :: proc(lines: []string, fields: []S3_Header) -> (count: int, ok: bool) {
-	for line in lines {
-		colon := strings.index_byte(line, ':')
-		if colon < 1 || strings.contains_any(line, "\r\n\x00") {
-			return 0, false
-		}
-		value := strings.trim_space(line[colon + 1:])
-		if value == "" {
-			continue
-		}
-		if count == len(fields) {
-			return 0, false
-		}
-		fields[count] = {
-			name  = line[:colon],
-			value = value,
-		}
-		count += 1
-	}
-	return count, true
-}
-
-// The signed header lines of one object request, in the order they are sent:
-// x-amz-content-sha256, x-amz-date, Expect, an optional Content-Type, an optional
+// The signed headers of one object request, in the order they are sent:
+// x-amz-content-sha256, x-amz-date, an optional Content-Type, an optional
 // x-amz-security-token and Authorization. Content-Type is sent but not signed.
-// The line text is written into builder after the request is signed, so host and
-// path may point into builder; the lines are cut from it once it is complete.
+// Names are constants. Values are written into builder after the request is
+// signed, so host and path may point into builder; the values are cut from it
+// once it is complete.
 @(private)
 s3_object_headers :: proc(
 	builder: ^strings.Builder,
@@ -588,7 +570,7 @@ s3_object_headers :: proc(
 	credentials: AWS_Credentials,
 	method, host, path, digest, stamp, content_type: string,
 ) -> (
-	headers: []string,
+	headers: []HTTP_Header,
 	ok: bool,
 ) {
 	token := credentials.session_token
@@ -619,40 +601,47 @@ s3_object_headers :: proc(
 		&signature,
 	)
 
-	count := 4 + int(content_type != "") + int(token != "")
-	lines, allocation_error := make([]string, count, context.temp_allocator)
+	count := 3 + int(content_type != "") + int(token != "")
+	allocated, allocation_error := make([]HTTP_Header, count, context.temp_allocator)
 	if allocation_error != nil {
 		return
 	}
-	// starts[i] and ends[i] bound line i in builder; Expect has no text there.
-	starts, ends: [6]int
+	headers = allocated
+	// starts[i] and ends[i] bound value i in builder. Names stay constants.
+	names: [5]string
+	starts, ends: [5]int
 	line := 0
-	write_line :: proc(builder: ^strings.Builder, starts, ends: ^[6]int, line: ^int, name, value: string) {
+	write_value :: proc(
+		builder: ^strings.Builder,
+		names: ^[5]string,
+		starts, ends: ^[5]int,
+		line: ^int,
+		name, value: string,
+	) {
+		names[line^] = name
 		starts[line^] = strings.builder_len(builder^)
-		strings.write_string(builder, name)
 		strings.write_string(builder, value)
 		ends[line^] = strings.builder_len(builder^)
 		line^ += 1
 	}
-	write_line(builder, &starts, &ends, &line, "x-amz-content-sha256: ", digest)
-	write_line(builder, &starts, &ends, &line, "x-amz-date: ", stamp)
-	expect := line
-	line += 1
+	write_value(builder, &names, &starts, &ends, &line, "x-amz-content-sha256", digest)
+	write_value(builder, &names, &starts, &ends, &line, "x-amz-date", stamp)
 	if content_type != "" {
-		write_line(builder, &starts, &ends, &line, "Content-Type: ", content_type)
+		write_value(builder, &names, &starts, &ends, &line, "Content-Type", content_type)
 	}
 	if token != "" {
-		write_line(builder, &starts, &ends, &line, "x-amz-security-token: ", token)
+		write_value(builder, &names, &starts, &ends, &line, "x-amz-security-token", token)
 	}
+	names[line] = "Authorization"
 	starts[line] = strings.builder_len(builder^)
 	sigv4_authorization_write(builder, credentials.access_key, stamp, config.region, "s3", signed, &signature)
 	ends[line] = strings.builder_len(builder^)
 
 	text := strings.to_string(builder^)
 	for i in 0 ..< count {
-		lines[i] = "Expect:" if i == expect else text[starts[i]:ends[i]]
+		headers[i] = {name = names[i], value = text[starts[i]:ends[i]]}
 	}
-	return lines, true
+	return headers, true
 }
 
 // The bytes s3_object_headers writes into its builder, at most.
@@ -662,17 +651,13 @@ s3_object_headers_size :: proc(
 	credentials: AWS_Credentials,
 	digest, stamp, content_type: string,
 ) -> int {
-	size := len("x-amz-content-sha256: ") + len(digest) + len("x-amz-date: ") + len(stamp)
-	size += len("Content-Type: ") + len(content_type)
-	size += len("x-amz-security-token: ") + len(credentials.session_token)
+	size := len(digest) + len(stamp) + len(content_type) + len(credentials.session_token)
 	signed := "host;x-amz-content-sha256;x-amz-date;x-amz-security-token"
 	return size + sigv4_authorization_size(credentials.access_key, config.region, "s3", signed)
 }
 
-// A presigned GET for a browser or another client to fetch directly. No I/O.
-// Returned URL is a bearer credential. Never persist it or include it in logs.
-// It stops working when the credentials that signed it expire, even if
-// expires_seconds has not passed.
+// A presigned GET for another client to fetch directly; no I/O. The URL is a bearer
+// credential: never log or persist it. It dies with the credentials that signed it.
 s3_download_url :: proc(
 	config: S3_Config,
 	credentials: AWS_Credentials,
@@ -740,6 +725,8 @@ s3_download_url :: proc(
 	)
 	strings.write_string(&builder, "&X-Amz-Signature=")
 	strings.write_bytes(&builder, signature[:])
+	// Growth would have moved the buffer under the host, path and query that were signed.
+	assert(strings.builder_len(builder) <= size, "s3_download_url wrote more than it reserved")
 	return strings.to_string(builder), true
 }
 
@@ -815,30 +802,6 @@ s3_encode_write :: proc(builder: ^strings.Builder, text: string, keep_slashes :=
 }
 
 @(private)
-s3_sha256 :: proc(data: []byte) -> string {
-	digest: [32]byte
-	hash.hash(.SHA256, data, digest[:])
-
-	return string(hex.encode(digest[:], allocator = context.temp_allocator))
-}
-
-// Signs a canonical request given as a string, under the given scope. The secret
-// and the keys derived from it stay on the stack and are erased before returning,
-// so no copy outlives the caller's credentials. The signers stream their canonical
-// requests through sigv4_sign instead; this form remains for fixtures.
-@(private)
-s3_signature :: proc(
-	secret, region, stamp, scope, canonical: string,
-	service: string = "s3",
-) -> string {
-	digest, signature: [32]u8
-	hash.hash(.SHA256, transmute([]byte)canonical, digest[:])
-	sigv4_signature_from_digest(secret, region, service, stamp, []string{scope}, &digest, &signature)
-
-	return string(hex.encode(signature[:], allocator = context.temp_allocator))
-}
-
-@(private)
 s3_timestamp :: proc(now: time.Time) -> string {
 	buffer: [S3_TIMESTAMP_BYTES_MAX]u8
 	return strings.clone(s3_timestamp_write(buffer[:], now), context.temp_allocator)
@@ -859,27 +822,22 @@ s3_timestamp_write :: proc(buffer: []u8, now: time.Time) -> string {
 
 S3_GET_BYTES_MAX :: 64 * 1024 * 1024 // Surf's response body ceiling
 S3_GET_TIMEOUT_MS :: 120000
-S3_GET_HEADERS_MAX :: 8
-
-@(private)
-s3_get_native_config :: proc(timeout_ms: i64, bytes_max: int) -> surf.Config {
-	// Nil roots trust the platform's roots.
-	return {max_body_size = max(bytes_max, 1), timeout = time.Duration(timeout_ms) * time.Millisecond}
-}
+#assert(S3_GET_TIMEOUT_MS <= HTTP_TIMEOUT_MAX_MS)
 
 // The outcome of an S3 request. Async callers classify their own responses with
 // s3_status_error.
 S3_Error :: enum u8 {
 	None,
-	Invalid_Input, // bad config/credentials/key/bound, an unreadable local file, or a request the transport refused before sending; nothing was sent
+	// bad config/credentials/key/bound, an unreadable local file, or a request the
+	// transport refused before sending; nothing was sent
+	Invalid_Input,
 	Not_Found, // 404: no object under the key (or no such bucket)
 	Too_Large, // a 2xx object is above bytes_max; no bytes are returned
-	Rejected, // nonretryable status, including redirects and other 4xx, or a server certificate or redirect the client refuses
+	// nonretryable status, including redirects and other 4xx, or a server
+	// certificate or redirect the client refuses
+	Rejected,
 	Unavailable, // no answer, a timeout, 408/429/5xx: retry later
 }
-
-// The name s3_get has always used.
-S3_Get_Error :: S3_Error
 
 // The error for an HTTP status S3 answered with; 0 means no answer arrived.
 s3_status_error :: proc(status: int) -> S3_Error {
@@ -952,27 +910,9 @@ s3_transport_error :: proc(failure: surf.HTTP_Error) -> S3_Error {
 	return .Unavailable
 }
 
-// Per-operation executor for s3_get. On an error status whose body exceeds
-// bytes_max, return the status with Too_Large; s3_get classifies the status.
-// It sends one signed GET ("Name: value" header
-// lines), never follows redirects, and returns at most bytes_max body bytes in
-// allocator (Too_Large otherwise). status is the HTTP status, 0 when none arrived.
-S3_Get_Execute :: proc(
-	url: string,
-	headers: []string,
-	timeout_ms: i64,
-	bytes_max: int,
-	allocator: mem.Allocator,
-) -> (
-	body: []u8,
-	status: int,
-	error: S3_Get_Error,
-)
-
-// Download one object, bounded by bytes_max (<= S3_GET_BYTES_MAX). The body uses
-// allocator and belongs to the caller; nothing is returned on error.
-// Blocks the calling thread for up to 120 seconds. Not for an event-loop thread:
-// use s3_get_request there.
+// Downloads one object of at most bytes_max (<= S3_GET_BYTES_MAX) bytes into allocator,
+// owned by the caller; nothing on error. Blocks up to 120 s; on an event loop use s3_get_request.
+// ca_file is sent on the same HTTP_Execute seam as PUT and DELETE.
 s3_get :: proc(
 	config: S3_Config,
 	credentials: AWS_Credentials,
@@ -980,35 +920,53 @@ s3_get :: proc(
 	bytes_max: int,
 	now: time.Time = {},
 	allocator := context.allocator,
-	execute: S3_Get_Execute = s3_get_native,
+	http_execute: HTTP_Execute = http_execute_default,
 ) -> (
 	[]u8,
-	S3_Get_Error,
+	S3_Error,
 ) {
-	if execute == nil ||
+	if http_execute == nil ||
 	   !s3_input_valid(config, credentials, key) ||
 	   bytes_max < 0 ||
 	   bytes_max > S3_GET_BYTES_MAX {
 		return nil, .Invalid_Input
 	}
-	// The native executor trusts the system roots only. A configured private CA
-	// must not be dropped silently in favour of them.
-	if config.ca_file != "" && execute == s3_get_native {
-		return nil, .Invalid_Input
-	}
-	url, headers, signed := s3_object_sign(config, credentials, "GET", key, nil, "", signing_time(now), EMPTY_PAYLOAD_SHA256)
+	url, headers, signed := s3_object_sign(
+		config,
+		credentials,
+		"GET",
+		key,
+		nil,
+		"",
+		signing_time(now),
+		EMPTY_PAYLOAD_SHA256,
+	)
 	if !signed {
 		return nil, .Invalid_Input
 	}
 	started := time.tick_now()
-	body, status, error := execute(url, headers, S3_GET_TIMEOUT_MS, bytes_max, allocator)
-	answered := status >= 200 && status <= 299
+	body, result := http_execute(
+		{
+			method = "GET",
+			url = url,
+			headers = headers,
+			ca_file = config.ca_file,
+			timeout_ms = S3_GET_TIMEOUT_MS,
+			// Zero means the adapter's own limit. The length check below still
+			// enforces a zero bytes_max.
+			response_bytes_max = bytes_max,
+			response_allocator = allocator,
+		},
+	)
 	// A status that is not 2xx decides the outcome, even when its body was cut
 	// short for exceeding bytes_max: error answers are small XML documents that
-	// a tight bound can still exceed.
-	if status != 0 && !answered && (error == .None || error == .Too_Large) {
-		error = s3_status_error(status)
-	} else if error == .None && status == 0 {
+	// a tight bound can still exceed. Body_Oversized on a 2xx is Too_Large.
+	error := s3_status_error(result.status)
+	if result.status == 0 {
+		error = s3_transport_error(result.error)
+	} else if error == .None && result.error.kind == .Body_Oversized {
+		error = .Too_Large
+	} else if error == .None && !result.ok {
 		error = .Unavailable
 	}
 	s3_observe(started, error == .None || error == .Not_Found)
@@ -1025,72 +983,5 @@ s3_get :: proc(
 	return body, .None
 }
 
-// Surf executor: native TLS with system roots, no redirects or proxies. A private CA
-// (S3_Config.ca_file) is not supported on this path, and s3_get refuses the
-// combination instead of ignoring the CA.
-s3_get_native :: proc(
-	url: string,
-	headers: []string,
-	timeout_ms: i64,
-	bytes_max: int,
-	allocator: mem.Allocator,
-) -> (
-	body: []u8,
-	status: int,
-	error: S3_Get_Error,
-) {
-	if bytes_max < 0 ||
-	   bytes_max > S3_GET_BYTES_MAX ||
-	   timeout_ms <= 0 ||
-	   timeout_ms > S3_GET_TIMEOUT_MS ||
-	   len(headers) > S3_GET_HEADERS_MAX {
-		return nil, 0, .Invalid_Input
-	}
-	fields: [S3_GET_HEADERS_MAX]S3_Header
-	count, fields_ok := s3_header_fields(headers, fields[:])
-	if !fields_ok {
-		return nil, 0, .Invalid_Input
-	}
-	config := s3_get_native_config(timeout_ms, bytes_max)
-	response, http_error := surf.execute(
-		{method = .GET, url = url, headers = fields[:count]},
-		config,
-		allocator,
-	)
-	defer surf.response_destroy(&response)
-	if http_error.kind != .None {
-		return nil, http_error.status, s3_transport_error(http_error)
-	}
-	if len(response.body) > bytes_max {
-		return nil, response.status, .Too_Large
-	}
-	taken, taken_ok := s3_get_body_take(&response, allocator)
-	if !taken_ok {
-		return nil, response.status, .Unavailable
-	}
-	return taken, response.status, .None
-}
-
-// Gives the caller a body it frees with delete(body, allocator). Surf allocated
-// the body with allocator (no budget scope is configured), so a non-empty body
-// Surf can hand over is taken outright; its data starts at the allocation, so
-// that delete frees it. An empty body or one Surf cannot hand over is copied.
-// response must still be destroyed afterwards; ok is false when the copy fails.
-@(private)
-s3_get_body_take :: proc(response: ^surf.Response, allocator: mem.Allocator) -> (body: []u8, ok: bool) {
-	if len(response.body) > 0 {
-		chunk, take_error := surf.response_take_body(response)
-		if take_error.kind == .None {
-			return chunk.data, true
-		}
-	}
-	copied, allocation_error := make([]u8, len(response.body), allocator)
-	if allocation_error != nil {
-		return nil, false
-	}
-	copy(copied, response.body)
-	return copied, true
-}
-
-// Surf's request header type, named through its API so aws needs no http import.
-S3_Header :: type_of(surf.Response{}.headers[0])
+// A request header. The same name and value HTTP_Header carries.
+S3_Header :: HTTP_Header

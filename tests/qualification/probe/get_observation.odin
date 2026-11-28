@@ -2,7 +2,6 @@ package main
 
 import aws "shared:aws"
 import "core:encoding/xml"
-import "core:mem"
 import "core:strings"
 
 // Receipt values are enum names, never provider-controlled strings.
@@ -25,7 +24,7 @@ S3_Observed_Code :: enum {
 	RequestExpired,
 }
 S3_Read_Observation :: struct {
-	execute:       aws.S3_Get_Execute,
+	execute:       aws.HTTP_Execute,
 	data:          rawptr,
 	calls, status: int,
 	code:          S3_Observed_Code,
@@ -119,38 +118,27 @@ observed_error_code :: proc(body: []u8) -> S3_Observed_Code {
 	return .Unknown
 }
 
-// The live branch calls the production executor once, with the original arguments.
-// Observation precedes the public SDK's error-body disposal; no body is retained.
-observed_get :: proc(
-	url: string,
-	headers: []string,
-	timeout_ms: i64,
-	bytes_max: int,
-	allocator: mem.Allocator,
-) -> (
-	[]u8,
-	int,
-	aws.S3_Get_Error,
-) {
+// The live branch calls the production executor once, with the original request.
+// Observation precedes s3_get's error-body disposal; no body is retained.
+observed_get :: proc(request: aws.HTTP_Request) -> ([]u8, aws.HTTP_Result) {
 	capture := cast(^S3_Read_Observation)context.user_ptr
 	if capture.calls != 0 {
-		return nil, 0, .Invalid_Input
+		return nil, {error = {kind = .Invalid_Config, phase = .Configuration, write_effect = .Not_Sent}}
 	}
 	capture.calls = 1
 	previous := context.user_ptr
 	context.user_ptr = capture.data
 	defer context.user_ptr = previous
 	body: []u8
-	status: int
-	error: aws.S3_Get_Error
+	result: aws.HTTP_Result
 	if capture.execute == nil {
-		body, status, error = aws.s3_get_native(url, headers, timeout_ms, bytes_max, allocator)
+		body, result = aws.http_execute_default(request)
 	} else {
-		body, status, error = capture.execute(url, headers, timeout_ms, bytes_max, allocator)
+		body, result = capture.execute(request)
 	}
-	capture.status = status
-	if status != 0 && (status < 200 || status > 299) {
+	capture.status = result.status
+	if result.status != 0 && (result.status < 200 || result.status > 299) {
 		capture.code = observed_error_code(body)
 	}
-	return body, status, error
+	return body, result
 }

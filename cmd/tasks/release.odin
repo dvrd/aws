@@ -12,12 +12,8 @@ import "core:strings"
 //   feat: or feat(scope):                   minor
 //   anything else                           patch
 //
-// Before v1 the API may still change, so a breaking change bumps the minor
-// version and nothing is ever bumped to v1 by the commits. v1.0.0 is published
-// only when asked for with --stable; after that the table above applies as is.
-//
-// The tag is annotated with those subjects. Consumers pin it with
-// "krs update aws@<tag>". Releases are cut from a clean main only.
+// Before v1 a breaking change bumps the minor version, and only --stable publishes v1.0.0.
+// The annotated tag lists those subjects; releases are cut from a clean main only.
 Version :: struct {
 	major, minor, patch: int,
 }

@@ -26,21 +26,17 @@ Sigv4_Input :: struct {
 	stamp:                                string, // YYYYMMDDTHHMMSSZ
 }
 
-// Writes the 64-character lower-case hex signature into signature; the caller
-// formats the Authorization header or the X-Amz-Signature parameter. The
-// canonical request is fed into a SHA-256 context piece by piece and never built
-// as a string. The secret and the keys derived from it stay on the stack and are
-// erased before returning. A stamp shorter than its date leaves signature zeroed.
+// Writes the 64-character lower-case hex signature, streaming the canonical request into
+// SHA-256 without building it. The secret and derived keys stay on the stack and are erased
+// before returning. A stamp shorter than its date leaves signature zeroed.
 @(private)
 sigv4_sign :: proc(secret: string, input: Sigv4_Input, signature: ^[64]u8) {
 	signature^ = {}
 	if len(input.stamp) < 8 {
 		return
 	}
-	when ODIN_DEBUG {
-		for i in 1 ..< len(input.headers) {
-			assert(input.headers[i - 1].name < input.headers[i].name, "SigV4 headers must be sorted by name")
-		}
+	for i in 1 ..< len(input.headers) {
+		assert(input.headers[i - 1].name < input.headers[i].name, "SigV4 headers must be sorted by name")
 	}
 
 	hasher: hash.Context
@@ -83,15 +79,16 @@ sigv4_scope_size :: proc(region, service: string) -> int {
 	return 8 + 1 + len(region) + 1 + len(service) + len("/aws4_request")
 }
 
-// Writes "Authorization: AWS4-HMAC-SHA256 Credential=<access key>/<scope>,
-// SignedHeaders=<signed>, Signature=<signature>" into builder.
+// Writes "AWS4-HMAC-SHA256 Credential=<access key>/<scope>,
+// SignedHeaders=<signed>, Signature=<signature>" into builder. The caller
+// supplies the name Authorization.
 @(private)
 sigv4_authorization_write :: proc(
 	builder: ^strings.Builder,
 	access_key, stamp, region, service, signed: string,
 	signature: ^[64]u8,
 ) {
-	strings.write_string(builder, "Authorization: AWS4-HMAC-SHA256 Credential=")
+	strings.write_string(builder, "AWS4-HMAC-SHA256 Credential=")
 	strings.write_string(builder, access_key)
 	strings.write_byte(builder, '/')
 	sigv4_scope_write(builder, stamp, region, service)
@@ -104,7 +101,7 @@ sigv4_authorization_write :: proc(
 // The bytes sigv4_authorization_write takes.
 @(private)
 sigv4_authorization_size :: proc(access_key, region, service, signed: string) -> int {
-	size := len("Authorization: AWS4-HMAC-SHA256 Credential=") + len(access_key) + 1
+	size := len("AWS4-HMAC-SHA256 Credential=") + len(access_key) + 1
 	size += sigv4_scope_size(region, service) + len(", SignedHeaders=") + len(signed)
 	return size + len(", Signature=") + 64
 }
@@ -126,11 +123,10 @@ sigv4_update :: proc(hasher: ^hash.Context, parts: ..string) {
 	}
 }
 
-// The shared tail of every signer: derives the signing key from secret, then
-// HMACs the string to sign, "AWS4-HMAC-SHA256\n" stamp "\n" scope "\n" and the hex
-// of canonical_digest, into tag. scope is given in pieces that are signed in
-// order. The secret and every derived key stay on the stack and are erased before
-// returning, so no copy outlives the caller's credentials.
+// The shared tail of every signer: derives the signing key from secret and HMACs the string
+// to sign ("AWS4-HMAC-SHA256\n" stamp "\n" scope "\n" hex of canonical_digest) into tag.
+// scope comes in pieces signed in order. The secret and derived keys stay on the stack and
+// are erased before returning.
 @(private)
 sigv4_signature_from_digest :: proc(
 	secret, region, service, stamp: string,

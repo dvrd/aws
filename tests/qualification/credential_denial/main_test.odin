@@ -24,7 +24,7 @@ credential_denial_probe_accepts_only_scratch_namespace_and_explicit_live_opt_in 
 credential_denial_probe_never_confuses_failure_classes_or_echoes_resource_data :: proc(t: ^testing.T) {
 	for fixture in ([]struct {
 			status, calls: int,
-			error:         aws.S3_Get_Error,
+			error:         aws.S3_Error,
 			denied:        bool,
 		} {
 			{403, 1, .Rejected, true},

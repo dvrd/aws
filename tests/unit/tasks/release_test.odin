@@ -9,7 +9,17 @@ versions_are_strict_and_ordered :: proc(t: ^testing.T) {
 	version, ok := version_parse("v1.20.3")
 	testing.expect(t, ok)
 	testing.expect_value(t, version, Version{1, 20, 3})
-	for tag in ([]string{"", "1.2.3", "v1.2", "v1.2.3.4", "v01.2.3", "v1.2.x", "v1.2.3-rc1", "v1..3", "protocol-watch-1"}) {
+	for tag in ([]string{
+		"",
+		"1.2.3",
+		"v1.2",
+		"v1.2.3.4",
+		"v01.2.3",
+		"v1.2.x",
+		"v1.2.3-rc1",
+		"v1..3",
+		"protocol-watch-1",
+	}) {
 		context.allocator = context.temp_allocator
 		_, valid := version_parse(tag)
 		testing.expect(t, !valid, tag)

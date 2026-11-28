@@ -15,7 +15,14 @@ credential_rejection_stops_before_any_native_action :: proc(t: ^testing.T) {
 	planned(&test)
 	initial, _ := text_of(document(&test, "state.json"), "run_id")
 	test.runner.launch = launch_forbidden
-	test.runner.credentials = proc(runner: ^Runner, scope: json.Object, deadline: time.Duration) -> (Environment, Failure) {
+	test.runner.credentials = proc(
+		runner: ^Runner,
+		scope: json.Object,
+		deadline: time.Duration,
+	) -> (
+		Environment,
+		Failure,
+	) {
 		return {}, .Account_Not_Verified
 	}
 	_, failure := command(&test, "run")
@@ -67,7 +74,11 @@ read_denial_or_throttle_is_not_absence_and_cannot_start_put :: proc(t: ^testing.
 http_mutation_failures_retain_status_and_intent_without_resending :: proc(t: ^testing.T) {
 	cases := []struct {
 		verb, phase, reason: string,
-	}{{"put", "PUT_INTENT", "Put_Failed"}, {"delete", "DELETE_INTENT", "Delete_Failed"}, {"ses", "SES_INTENT", "SES_Failed"}}
+	}{
+		{"put", "PUT_INTENT", "Put_Failed"},
+		{"delete", "DELETE_INTENT", "Delete_Failed"},
+		{"ses", "SES_INTENT", "SES_Failed"},
+	}
 	for item in cases {
 		for status in ([]i64{403, 429, 503}) {
 			test: Test

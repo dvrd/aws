@@ -2,8 +2,6 @@ package main
 
 import "core:testing"
 
-// Unit tests of cmd/qualify/main.odin: the command line.
-
 @(test)
 command_lines_parse_into_arguments :: proc(t: ^testing.T) {
 	context.allocator = context.temp_allocator

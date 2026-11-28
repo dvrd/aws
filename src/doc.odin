@@ -35,6 +35,7 @@ Blocking calls
 	s3_put_file       hashes the file, then up to 120 s      none: run it on a worker
 	s3_delete         15 s                                   s3_delete_request
 	s3_get            120 s, body at most 64 MiB             s3_get_request
+	                  same HTTP seam as PUT and DELETE; ca_file is honoured
 	ses_send          15 s                                   none
 	aws_credentials   three metadata calls of 1500 ms        see Credentials
 	credential_refresh  three metadata calls of 1500 ms      a maintenance thread
@@ -44,10 +45,12 @@ Allocators and lifetimes
   - aws_credentials returns strings in context.temp_allocator. They are not
     wiped and live until the caller resets the allocator.
   - The builders return an S3_Request whose url and headers borrow
-    context.temp_allocator and whose body borrows the caller's bytes. Hand it to
+    context.temp_allocator and whose body borrows the caller's bytes. Each
+    header is a name and a value, and an empty value is sent. Hand it to
     a transport that copies it before either is released. The signature is
     bound to the signing time: build a new request for a late retry.
   - s3_get's body uses the allocator it is given and belongs to the caller.
+    GET uses the same HTTP executor as PUT and DELETE, and honours ca_file.
   - A Credential_Lease borrows the cache's storage until credential_lease_release.
     The cache keeps one copy of the secret and wipes it when it is replaced and
     no lease holds it.
@@ -71,5 +74,11 @@ Limits
 	CREDENTIAL_STATIC_REFRESH   15 minutes  credentials without an expiry are read again after this
 	S3_GET_BYTES_MAX            64 MiB      largest body s3_get accepts
 	S3_GET_TIMEOUT_MS           120000      s3_get timeout
+	CREDENTIAL_METADATA_TIMEOUT_MS  1500    one ECS or EC2 metadata call
+	SES_ADDRESS_BYTES           254         longest sender or recipient ses_send accepts
+	SES_SUBJECT_BYTES           200         longest subject ses_send accepts
+	SES_TEXT_BYTES              8192        longest text body ses_send accepts
+	SES_TIMEOUT_MS              15000       ses_send timeout
+	READ_PATH_BYTES             4096        longest path read_limited accepts
 */
 package aws

@@ -1,6 +1,5 @@
 package aws
 
-import network_client "shared:surf"
 import "core:fmt"
 import "core:mem"
 import "core:os"
@@ -232,7 +231,7 @@ credential_probe_allocate :: proc(
 		}
 	}
 	if mode == .Free && old_memory != nil && old_size > 0 {
-		// The refresh's scratch buffer is freed with the cache's allocator after every refresh; the counter tracks snapshot frees.
+		// The scratch buffer is freed when the cache is destroyed. The counter tracks snapshot frees.
 		if old_size != CREDENTIAL_SCRATCH_BYTES {
 			probe.frees += 1
 		}
@@ -733,7 +732,13 @@ credential_metadata_probe_is_explicit :: proc(t: ^testing.T) {
 	without_ec2: Credential_Cache
 	testing.expect_value(
 		t,
-		credential_cache_init(&without_ec2, credential_test_http, credential_test_clock, &clock, {.Environment, .Profile, .ECS}).kind,
+		credential_cache_init(
+			&without_ec2,
+			credential_test_http,
+			credential_test_clock,
+			&clock,
+			{.Environment, .Profile, .ECS},
+		).kind,
 		.None,
 	)
 	testing.expect(t, os.unset_env("AWS_EC2_METADATA_DISABLED"))
@@ -933,7 +938,7 @@ credential_test_bad_token_calls: int
 
 @(test)
 credential_scratch_holds_the_largest_resolution :: proc(t: ^testing.T) {
-	// Copies every reply into context.temp_allocator, as Surf's buffered client does.
+	// Copies every reply into context.temp_allocator, as http_execute_default does.
 	copying :: proc(request: HTTP_Request) -> ([]u8, HTTP_Result) {
 		reply := ""
 		switch {
@@ -991,7 +996,11 @@ credential_scratch_holds_the_largest_resolution :: proc(t: ^testing.T) {
 		now = credential_test_instant("2024-01-01T00:00:00Z"),
 	}
 	cache: Credential_Cache
-	testing.expect_value(t, credential_cache_init(&cache, copying, credential_test_clock, &clock).kind, Credential_Error_Kind.None)
+	testing.expect_value(
+		t,
+		credential_cache_init(&cache, copying, credential_test_clock, &clock).kind,
+		Credential_Error_Kind.None,
+	)
 	defer credential_cache_destroy(&cache)
 
 	testing.expect_value(t, credential_refresh(&cache).kind, Credential_Error_Kind.None)
@@ -1447,7 +1456,11 @@ metadata_text_is_printable_before_it_reaches_a_url_or_header :: proc(t: ^testing
 		now = credential_test_instant("2024-01-01T00:00:00Z"),
 	}
 	cache: Credential_Cache
-	testing.expect_value(t, credential_cache_init(&cache, bad_token, credential_test_clock, &clock).kind, Credential_Error_Kind.None)
+	testing.expect_value(
+		t,
+		credential_cache_init(&cache, bad_token, credential_test_clock, &clock).kind,
+		Credential_Error_Kind.None,
+	)
 	defer credential_cache_destroy(&cache)
 	testing.expect_value(t, credential_refresh(&cache).kind, Credential_Error_Kind.Unavailable)
 	testing.expect_value(t, sync.atomic_load(&credential_test_bad_token_calls), 2)
@@ -1500,7 +1513,14 @@ profile_files_are_read_the_way_the_aws_cli_reads_them :: proc(t: ^testing.T) {
 		testing.expect(t, os.write_entire_file(path, text) == nil)
 		credentials, _, _, read_error := credential_profile_load(path, "default", true)
 		testing.expect_value(t, read_error.kind, Read_Error_Kind.None)
-		testing.expectf(t, credentials.access_key == "k1" && credentials.secret_key == "s1", "%q gave %q %q", text, credentials.access_key, credentials.secret_key)
+		testing.expectf(
+			t,
+			credentials.access_key == "k1" && credentials.secret_key == "s1",
+			"%q gave %q %q",
+			text,
+			credentials.access_key,
+			credentials.secret_key,
+		)
 	}
 	// Delimiters inside a value belong to the value.
 	testing.expect(t, os.write_entire_file(path, "[default]\naws_access_key_id = k1\naws_secret_access_key = s1==\naws_session_token = t=1:2\n") == nil)
@@ -1889,6 +1909,79 @@ credential_cache_init_refuses_bad_arguments :: proc(t: ^testing.T) {
 }
 
 @(test)
+credential_cache_init_reports_when_the_scratch_cannot_be_allocated :: proc(t: ^testing.T) {
+	probe := Credential_Probe {
+		backing = context.allocator,
+		fail_at = 1,
+	}
+	allocator := mem.Allocator {
+		procedure = credential_probe_allocate,
+		data      = &probe,
+	}
+	clock := Credential_Test_Clock {
+		now = credential_test_instant("2023-12-01T00:00:00Z"),
+	}
+	cache: Credential_Cache
+	testing.expect_value(
+		t,
+		credential_cache_init(&cache, credential_test_http, credential_test_clock, &clock, allocator = allocator).kind,
+		.Allocation_Failed,
+	)
+	testing.expect(t, cache.execute == nil && cache.scratch == nil)
+	testing.expect_value(t, probe.frees, 0)
+	testing.expect_value(t, credential_refresh(&cache).kind, .Invalid_Argument)
+}
+
+@(test)
+credential_cache_init_again_reuses_the_scratch :: proc(t: ^testing.T) {
+	clock := Credential_Test_Clock {
+		now = credential_test_instant("2023-12-01T00:00:00Z"),
+	}
+	cache: Credential_Cache
+	testing.expect_value(t, credential_cache_init(&cache, credential_test_http, credential_test_clock, &clock).kind, .None)
+	scratch := raw_data(cache.scratch)
+	testing.expect_value(t, credential_cache_init(&cache, credential_test_http, credential_test_clock, &clock).kind, .None)
+	testing.expect(t, raw_data(cache.scratch) == scratch && len(cache.scratch) == CREDENTIAL_SCRATCH_BYTES)
+	testing.expect_value(t, credential_cache_destroy(&cache).kind, .None)
+}
+
+@(test)
+credential_refresh_allocates_nothing_of_scratch_size :: proc(t: ^testing.T) {
+	saved := credential_test_env_push()
+	defer credential_test_env_pop(saved)
+	directory, error := os.make_directory_temp("", "aws-cache-scratch-*", context.allocator)
+	testing.expect(t, error == nil)
+	defer delete(directory)
+	defer os.remove(directory)
+	credential_test_absent(directory)
+	testing.expect(t, os.set_env("AWS_CONTAINER_CREDENTIALS_RELATIVE_URI", "/v2/credentials/fixture") == nil)
+	clock := Credential_Test_Clock {
+		now = credential_test_instant("2023-12-01T00:00:00Z"),
+	}
+	http := Credential_Test_HTTP {
+		body = CREDENTIAL_TEST_OLD,
+	}
+	credential_test_http_state = &http
+	defer credential_test_http_state = nil
+	tracking: mem.Tracking_Allocator
+	mem.tracking_allocator_init(&tracking, context.allocator)
+	defer mem.tracking_allocator_destroy(&tracking)
+	cache: Credential_Cache
+	testing.expect_value(
+		t,
+		credential_test_cache(&cache, &clock, mem.tracking_allocator(&tracking)).kind,
+		.None,
+	)
+	defer credential_cache_destroy(&cache)
+	scratch := raw_data(cache.scratch)
+	testing.expect(t, len(cache.scratch) == CREDENTIAL_SCRATCH_BYTES && scratch != nil)
+	before := tracking.total_memory_allocated
+	testing.expect_value(t, credential_refresh(&cache).kind, .None)
+	testing.expect(t, raw_data(cache.scratch) == scratch)
+	testing.expect(t, tracking.total_memory_allocated - before < i64(CREDENTIAL_SCRATCH_BYTES))
+}
+
+@(test)
 credential_snapshot_allocation_failures_leave_nothing_behind :: proc(t: ^testing.T) {
 	probe := Credential_Probe {
 		backing = context.allocator,
@@ -2183,61 +2276,4 @@ refresher_stops_while_a_refresh_is_blocked :: proc(t: ^testing.T) {
 	testing.expect(t, refresher.thread == nil)
 	testing.expect_value(t, http.calls, 1)
 	testing.expect_value(t, credential_cache_destroy(&cache).kind, Credential_Error_Kind.None)
-}
-
-// Requests http_execute_default refuses before anything is dialed.
-@(test)
-http_execute_default_refuses_before_dialing :: proc(t: ^testing.T) {
-	cases := []struct {
-		request: HTTP_Request,
-		kind:    network_client.HTTP_Error_Kind,
-	} {
-		{{method = "GET", url = "http://127.0.0.1:9/", timeout_ms = 1000}, .Insecure_URL},
-		{{method = "GET", url = "ftp://127.0.0.1/", timeout_ms = 1000}, .Invalid_URL},
-		{{method = "G ET", url = "https://127.0.0.1:9/", timeout_ms = 1000}, .Invalid_Method},
-		{{method = "BREW", url = "https://127.0.0.1:9/", timeout_ms = 1000}, .Invalid_Method},
-		{{method = "GET", url = "https://127.0.0.1:9/", timeout_ms = 0}, .Invalid_Config},
-		{{method = "GET", url = "https://127.0.0.1:9/", timeout_ms = 120001}, .Invalid_Config},
-		{{method = "PUT", url = "https://127.0.0.1:9/", timeout_ms = 1000, upload_size = -1}, .Invalid_Config},
-		{{method = "GET", url = "https://127.0.0.1:9/", timeout_ms = 1000, headers = {"X-A: 1\r\n"}}, .Invalid_Header},
-		{{method = "GET", url = "https://127.0.0.1:9/", timeout_ms = 1000, headers = {"X A: 1"}}, .Invalid_Header},
-	}
-
-	for c in cases {
-		data, result := http_execute_default(c.request)
-		testing.expect(t, data == nil)
-		testing.expect_value(t, result.error.kind, c.kind)
-		testing.expect_value(t, result.error.phase, network_client.HTTP_Phase.Configuration)
-		testing.expect_value(t, result.error.write_effect, network_client.HTTP_Write_Effect.Not_Sent)
-		testing.expect(t, !result.ok && !result.transport_ok && result.status == 0)
-	}
-
-	_, missing := http_execute_default(
-		{method = "GET", url = "https://127.0.0.1:9/", timeout_ms = 1000, ca_file = "/nonexistent/aws-ca.pem"},
-	)
-	testing.expect_value(t, missing.error.kind, network_client.HTTP_Error_Kind.TLS_Failed)
-	testing.expect_value(t, missing.error.phase, network_client.HTTP_Phase.TLS)
-	testing.expect_value(t, missing.error.write_effect, network_client.HTTP_Write_Effect.Not_Sent)
-}
-
-// curl's header lines: "Name: value" sends, "Name:" suppresses, "Name;" sends
-// empty, anything else is ignored.
-@(test)
-http_header_lines_follow_curl :: proc(t: ^testing.T) {
-	name, value, suppress, present := http_header_line("X-Trace:  a b \t")
-	testing.expect(t, name == "X-Trace" && value == "a b" && !suppress && present)
-	name, value, suppress, present = http_header_line("Accept:")
-	testing.expect(t, name == "Accept" && value == "" && suppress && present)
-	name, value, suppress, present = http_header_line("X-Empty;")
-	testing.expect(t, name == "X-Empty" && value == "" && !suppress && present)
-	_, _, _, present = http_header_line("no separator")
-	testing.expect(t, !present)
-
-	for token in ([]string{"GET", "POST", "PATCH", "HEAD", "PUT", "DELETE", "OPTIONS"}) {
-		_, known := http_method(token)
-		testing.expect(t, known, token)
-	}
-
-	_, known := http_method("get")
-	testing.expect(t, !known, "methods are case-sensitive")
 }

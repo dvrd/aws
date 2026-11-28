@@ -5,17 +5,20 @@
 ## Prerequisites
 
 - The Odin fork at `~/dev/oss/Odin`. Check: `odin version`. `ODIN_COMMIT` records the fork commit the suites are tested with; `task deps` reports drift from the pins.
-- `krs`, with the packages pinned in `.krs/packages.json` (`async`, `surf`) installed or linked into the shared collection. Check: `krs --version`, then `task deps`. Use `krs install`, `krs update <pkg>@<tag>` and `krs link <pkg>`; never edit the shared collection by hand.
+- `git` and network access the first time a lock is used: the tasks fetch the packages pinned in `.krs/packages.json` (`async`, `surf`) at their recorded commits, check them against the recorded hashes and keep them in `build/shared/<SHA-256 of the lock>/`. `krs` changes the pins: `krs update <pkg>@<tag>`. Check: `task deps`.
 - `openssl` on `PATH`: `cmd/tasks/signatures.odin` runs `openssl dgst` to check SigV4 signatures independently. Check: `openssl version`.
 - For the sanitized tasks (`test:credentials`, `test:loopback`, `test:native-errors`), a clang whose major version equals Odin's LLVM backend. Check: `odin report | grep LLVM`, then install `llvm@<N>`. `sanitizer_clang_select` in `cmd/tasks/common.odin` looks in `/opt/homebrew/opt/llvm@<N>/bin/clang`, `/usr/local/opt/llvm@<N>/bin/clang` and `/usr/lib/llvm-<N>/bin/clang`. If neither a versioned clang nor the system clang matches the `Backend: LLVM` major and no `ODIN_CLANG_PATH` is set, the task stops with `need clang <N>`.
+- CI (`.github/workflows/check.yml`) runs `task check` on Ubuntu and macOS for pushes to `main` and `develop` and for pull requests. It builds the Odin fork at `ODIN_COMMIT` and krs v0.3.1, installs LLVM of that compiler's major, and sets `AWS_TASK_TIMEOUT_SCALE` to 3. No secrets and no AWS access. The job limit is 30 minutes.
 
 ## Environment variables
 
 | Variable | Default | Meaning |
 |---|---|---|
 | `ODIN` | `odin` | the compiler |
-| `WEBTOOLS_SHARED` | `~/dev/oss/Odin/shared` | the shared collection that provides the dependencies |
+| `WEBTOOLS_SHARED` | unset: the pinned collection | another collection to take the dependencies from, such as `~/dev/oss/Odin/shared` to build against live checkouts; `task deps` reports how it differs from the pins |
+| `AWS_TASKS_CACHE` | `build/shared` in the checkout | where pinned collections are kept, one directory per lock; safe to delete. The pre-push hook sets it to the checkout's directory for the copy it tests |
 | `ODIN_CLANG_PATH` | picked by `sanitizer_clang_select` | linker clang for sanitized builds; used as is when already set |
+| `AWS_TASK_TIMEOUT_SCALE` | `1` | positive integer multiplier for the 120 s child deadlines `BUILD_TIMEOUT` and `RUN_TIMEOUT` |
 
 The library itself reads `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`, `AWS_CREDENTIAL_EXPIRATION`, `AWS_PROFILE`, `AWS_SHARED_CREDENTIALS_FILE`, `HOME`, `AWS_CONTAINER_CREDENTIALS_RELATIVE_URI`, `AWS_EC2_METADATA_DISABLED` (exactly `true` disables IMDS), and in `load_s3_config` `AWS_S3_BUCKET`, `AWS_REGION` and `AWS_DEFAULT_REGION`. `AWS_CONTAINER_CREDENTIALS_FULL_URI` and `AWS_WEB_IDENTITY_TOKEN_FILE` are refused.
 
@@ -24,15 +27,21 @@ The library itself reads `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESS
 Run `task --list` for the current set.
 
 - `task check`: type-check and run every offline test.
-- `task check:fast`: type-check and run the unit tests; the inner loop before `task check`.
+- `task check:fast`: tidy, then type-check and run the unit tests; the inner loop before `task check`.
+- `task tidy`: check procedure length, line length and banned patterns under
+  `src/`, `cmd/` and `tests/`. `task check` and `task check:fast` run it before
+  compiling. `PROC_LINES_MAX_SRC` and `PROC_LINES_MAX_CMD` are the longest
+  procedure in each tree and only go down.
 - `task hooks:install`: run `task check` on each pushed commit (sets `core.hooksPath`).
 - `task build`: type-check the library with vet and warnings as errors.
 - `task test`: run the Odin suites. The fast loop is `task test -- --package unit`; `-- --package unit/tasks` runs the task runner's tests; `task test -- -- -define:ODIN_TEST_NAMES=aws.<test_name>` runs one test.
+- `task fuzz`: run the fuzz suite. With no `--seed`, the seed comes from the clock and is printed first. `--rounds` replaces each test's own count. A failure prints `reproduce: task fuzz -- --seed N`.
 - `task test:layout`: check the test layout rule only.
 - `task test:signatures`: recompute the reference SigV4 signatures with OpenSSL.
 - `task test:consumer`: build and run a consumer that vendors the library.
 - `task test:credentials`, `task test:loopback`, `task test:native-errors`: sanitized runs against fixtures and an owned TLS peer.
-- `task deps`: compare the shared collection with the pins in `.krs/packages.json`.
+- `task deps`: fetch the pinned collection if this lock is new, and compare the collection in use with the pins in `.krs/packages.json`.
+- `task deps:install`: fetch the pinned collection into `build/shared`; does nothing when this lock's collection is already there.
 - `task odin:pin`: record the current fork commit in `ODIN_COMMIT`.
 - `task qualify -- <command> --state-dir <dir>`: live AWS qualification (see below).
 - `task qualify:probe`: build the live qualification probe into `build/probe`.

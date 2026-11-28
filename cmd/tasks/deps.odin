@@ -156,7 +156,8 @@ dep_references :: proc(source, path, prefix: string, known: map[string]bool, sel
 				target, _ := filepath.join({filepath.dir(path), ref})
 				if directory {
 					for candidate in known {
-						if strings.has_prefix(candidate, prefix) && (filepath.dir(candidate) == target || (filepath.dir(candidate) == "" && target == ".")) {
+						if strings.has_prefix(candidate, prefix) &&
+							(filepath.dir(candidate) == target || (filepath.dir(candidate) == "" && target == ".")) {
 							selected[candidate[len(prefix):]] = candidate
 						}
 					}
@@ -172,8 +173,9 @@ dep_references :: proc(source, path, prefix: string, known: map[string]bool, sel
 	}
 }
 
-// Content hash of a checkout's working tree under krs's release selection rule.
-hash_checkout :: proc(checkout: string) -> (digest: string, ok: bool) {
+// The files of a checkout that krs installs for a release: install path to path in
+// the checkout.
+checkout_selection :: proc(checkout: string) -> (selected: map[string]string, ok: bool) {
 	list: [dynamic]string
 	dep_list(checkout, "", true, &list) or_return
 	known: map[string]bool
@@ -184,7 +186,6 @@ hash_checkout :: proc(checkout: string) -> (digest: string, ok: bool) {
 			prefix = "src/"
 		}
 	}
-	selected: map[string]string
 	for path in list {
 		base := filepath.base(path)
 		if path == base || path == fmt.aprintf("src/%s", base) {
@@ -213,12 +214,126 @@ hash_checkout :: proc(checkout: string) -> (digest: string, ok: bool) {
 		selected[name] = path
 		data, err := os.read_entire_file(fmt.aprintf("%s/%s", checkout, path), context.allocator)
 		if err != nil {
-			return "", false
+			return nil, false
 		}
 		dep_references(string(data), path, prefix, known, &selected)
 		delete(data)
 	}
+	return selected, true
+}
+
+// Content hash of a checkout's working tree under krs's release selection rule.
+hash_checkout :: proc(checkout: string) -> (digest: string, ok: bool) {
+	selected := checkout_selection(checkout) or_return
 	return dep_digest(checkout, selected)
+}
+
+// Where pinned collections are kept: build/shared in the checkout. AWS_TASKS_CACHE
+// names another place, which the pre-push hook uses to share the checkout's.
+pins_cache :: proc(root: string) -> string {
+	if value, found := os.lookup_env("AWS_TASKS_CACHE", context.allocator); found && value != "" {
+		return value
+	}
+	return fmt.aprintf("%s/build/shared", root)
+}
+
+// The directory name of the collection a lock describes: its SHA-256.
+pins_key :: proc(lock: []u8) -> string {
+	sum: [32]u8
+	hash.hash(.SHA256, lock, sum[:])
+	return string(hex.encode(sum[:]))
+}
+
+// A source git can fetch without reading it as an option, and a full commit id.
+pin_fetchable :: proc(pin: Pin) -> bool {
+	if !strings.has_prefix(pin.source, "https://") && !strings.has_prefix(pin.source, "/") {
+		return false
+	}
+	if len(pin.commit) != 40 {
+		return false
+	}
+	for character in transmute([]u8)pin.commit {
+		if !(character >= '0' && character <= '9') && !(character >= 'a' && character <= 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+// Exports the pinned commit of pin.source into a directory under work.
+pin_fetch :: proc(pin: Pin, work: string) -> (tree: string, ok: bool) {
+	if !pin_fetchable(pin) {
+		fail("%s: cannot fetch %s at %s", pin.name, pin.source, pin.commit)
+		return "", false
+	}
+	repository := fmt.aprintf("%s/%s.git", work, pin.name)
+	archive := fmt.aprintf("%s/%s.tar", work, pin.name)
+	tree = fmt.aprintf("%s/%s", work, pin.name)
+	directory_ensure(tree) or_return
+	steps := [][]string {
+		{"git", "init", "-q", "--bare", repository},
+		{"git", "-C", repository, "fetch", "-q", "--depth", "1", pin.source, pin.commit},
+		{"git", "-C", repository, "archive", "--format=tar", "-o", archive, pin.commit},
+		{"tar", "-xf", archive, "-C", tree},
+	}
+	for step in steps {
+		if run(step, timeout = task_timeout(BUILD_TIMEOUT)) != 0 {
+			fail("%s: %s failed for %s", pin.name, step[0], pin.source)
+			return "", false
+		}
+	}
+	return tree, true
+}
+
+// Copies what krs installs of tree into target; false unless the copy has the
+// pinned hash.
+pin_install :: proc(pin: Pin, tree, target: string) -> bool {
+	selected := checkout_selection(tree) or_return
+	for install, source in selected {
+		destination := fmt.aprintf("%s/%s", target, install)
+		directory_ensure(filepath.dir(destination)) or_return
+		if os.copy_file(destination, fmt.aprintf("%s/%s", tree, source)) != nil {
+			return false
+		}
+	}
+	digest := hash_installed(target) or_return
+	return digest == pin.hash
+}
+
+// The collection holding exactly the pins of .krs/packages.json, fetched and checked the
+// first time a lock is seen, then reused from pins_cache(root).
+pinned_collection :: proc(root: string, cache := "") -> (path: string, ok: bool) {
+	lock, read_error := os.read_entire_file(fmt.aprintf("%s/.krs/packages.json", root), context.allocator)
+	if read_error != nil {
+		return "", false
+	}
+	pins := pins_read(root) or_return
+	cache := cache if cache != "" else pins_cache(root)
+	path = fmt.aprintf("%s/%s", cache, pins_key(lock))
+	if os.is_directory(path) {
+		return path, true
+	}
+	directory_ensure(cache) or_return
+	// Built beside its final place, so that publishing it is one rename.
+	work, made := os.make_directory_temp(cache, "staging-*", context.allocator)
+	if made != nil {
+		return "", false
+	}
+	defer os.remove_all(work)
+	stage := fmt.aprintf("%s/collection", work)
+	for pin in pins {
+		fmt.printf("deps: fetching %s %s\n", pin.name, pin.tag)
+		tree := pin_fetch(pin, work) or_return
+		if !pin_install(pin, tree, fmt.aprintf("%s/%s", stage, pin.name)) {
+			fail("%s: %s at %s does not have the pinned hash", pin.name, pin.source, pin.commit)
+			return "", false
+		}
+	}
+	// Another run may have published the same collection first.
+	if os.rename(stage, path) != nil && !os.is_directory(path) {
+		return "", false
+	}
+	return path, true
 }
 
 // Matches are reported immediately. The caller chooses how to report problems.
@@ -279,4 +394,18 @@ deps_command :: proc(arguments: []string) -> int {
 		}
 	}
 	return 1 if strict && len(problems) > 0 else 0
+}
+
+// Fetches the pinned collection of this lock, or does nothing when it is there.
+deps_install_command :: proc(arguments: []string) -> int {
+	if len(arguments) > 0 {
+		fail("unknown option: %s", arguments[0])
+		return 64
+	}
+	path, ok := pinned_collection(root_directory())
+	if !ok {
+		return fail("cannot prepare the pinned dependencies")
+	}
+	fmt.printf("deps: the pinned collection is %s\n", path)
+	return 0
 }

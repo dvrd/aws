@@ -74,7 +74,6 @@ loopback_run :: proc(mode, report: string) -> int {
 	observation := LOOPBACK_OBSERVATION
 	source := LOOPBACK_DEFAULT_PROBE
 	if mode == "observer" {
-		// The observer probe is compiled together with the observation it reports.
 		source = fmt.aprintf("%s/source", work)
 		if os.make_directory(source) != nil ||
 		   os.copy_file(fmt.aprintf("%s/get_observation.odin", source), observation) != nil ||
@@ -99,9 +98,10 @@ loopback_run :: proc(mode, report: string) -> int {
 		if !started {
 			return fail("cannot start %s", build[0])
 		}
-		code, finished := wait(&child, BUILD_TIMEOUT)
+		deadline := task_timeout(BUILD_TIMEOUT)
+		code, finished := wait(&child, deadline)
 		if !finished {
-			return fail("building %s did not finish in %v", build[2], BUILD_TIMEOUT)
+			return fail("building %s did not finish in %v", build[2], deadline)
 		}
 		if code != 0 {
 			fmt.eprint(read_text(log))

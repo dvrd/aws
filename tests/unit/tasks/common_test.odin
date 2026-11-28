@@ -47,7 +47,13 @@ the_sanitizer_clang_is_explicit_then_versioned_then_system :: proc(t: ^testing.T
 		{"", "22", "22", missing, "", true, ""},
 		{"", "22", "21", missing, "", false, "need clang 22: install llvm@22 or set ODIN_CLANG_PATH"},
 	}) {
-		path, ok, message := sanitizer_clang_choose(example.explicit, example.backend, example.system, example.candidates, exists)
+		path, ok, message := sanitizer_clang_choose(
+			example.explicit,
+			example.backend,
+			example.system,
+			example.candidates,
+			exists,
+		)
 		testing.expect_value(t, path, example.path)
 		testing.expect_value(t, ok, example.ok)
 		testing.expect_value(t, message, example.message)
@@ -71,7 +77,6 @@ trees_are_copied_without_hidden_files :: proc(t: ^testing.T) {
 	testing.expect(t, os.is_file(fmt.aprintf("%s/target/a.odin", work)))
 	testing.expect(t, !os.exists(fmt.aprintf("%s/target/.hidden", work)))
 	testing.expect(t, !os.exists(fmt.aprintf("%s/target/.git", work)))
-	// SHA-256 of "source/a.odin".
 	testing.expect_value(t, sha256_file(fmt.aprintf("%s/target/a.odin", work)), SHA256_OF_SOURCE_A)
 	testing.expect_value(t, sha256_file(fmt.aprintf("%s/absent", work)), "")
 }
@@ -98,7 +103,14 @@ children_stopped_at_the_deadline_never_finish :: proc(t: ^testing.T) {
 	testing.expect(t, created)
 	defer os.remove_all(work)
 	for i in 0 ..< 10 {
-		testing.expect_value(t, run({"/bin/sh", "-c", fmt.aprintf("sleep 1; touch %s/finished-%d", work, i)}, timeout = time.Millisecond), 124)
+		testing.expect_value(
+			t,
+			run(
+				{"/bin/sh", "-c", fmt.aprintf("sleep 1; touch %s/finished-%d", work, i)},
+				timeout = time.Millisecond,
+			),
+			124,
+		)
 	}
 	time.sleep(1500 * time.Millisecond)
 	for i in 0 ..< 10 {
@@ -120,6 +132,46 @@ an_exact_environment_is_all_a_child_sees :: proc(t: ^testing.T) {
 	code, finished := wait(&child, 10 * time.Second)
 	testing.expect(t, finished && code == 0)
 	testing.expect_value(t, strings.trim_space(read_text(file)), "ONLY=1")
+}
+
+@(test)
+timeout_scale_multiplies_both_deadlines_and_rejects_bad_values :: proc(t: ^testing.T) {
+	context.allocator = context.temp_allocator
+	previous, had := os.lookup_env(TIMEOUT_SCALE_ENV, context.temp_allocator)
+	defer {
+		if had {
+			os.set_env(TIMEOUT_SCALE_ENV, previous)
+		} else {
+			os.unset_env(TIMEOUT_SCALE_ENV)
+		}
+	}
+
+	os.unset_env(TIMEOUT_SCALE_ENV)
+	scale, ok := timeout_scale(BUILD_TIMEOUT)
+	testing.expect(t, ok && scale == 1)
+	testing.expect_value(t, task_timeout(BUILD_TIMEOUT), BUILD_TIMEOUT)
+	testing.expect_value(t, task_timeout(RUN_TIMEOUT), RUN_TIMEOUT)
+
+	os.set_env(TIMEOUT_SCALE_ENV, "")
+	scale, ok = timeout_scale(BUILD_TIMEOUT)
+	testing.expect(t, ok && scale == 1)
+
+	os.set_env(TIMEOUT_SCALE_ENV, "4")
+	testing.expect_value(t, task_timeout(BUILD_TIMEOUT), 480 * time.Second)
+	testing.expect_value(t, task_timeout(RUN_TIMEOUT), 480 * time.Second)
+
+	os.set_env(TIMEOUT_SCALE_ENV, "0")
+	_, ok = timeout_scale(BUILD_TIMEOUT)
+	testing.expect(t, !ok)
+
+	for bad in ([]string{"0", "-1", "1.5", "no", "2x", "999999999999999999999", "76861434"}) {
+		_, ok = timeout_scale_parse(bad, BUILD_TIMEOUT)
+		testing.expectf(t, !ok, "%q was accepted", bad)
+	}
+	scale, ok = timeout_scale_parse("", BUILD_TIMEOUT)
+	testing.expect(t, ok && scale == 1)
+	scale, ok = timeout_scale_parse("76861433", BUILD_TIMEOUT)
+	testing.expect(t, ok && scale == 76861433)
 }
 
 SHA256_OF_SOURCE_A :: "c5c36b8189a55ac1308879d5a730951fd75282a1e7175bdda77e1a2e8649f14a"

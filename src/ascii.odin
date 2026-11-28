@@ -28,9 +28,8 @@ is_alphanumeric :: proc(c: $T) -> bool where T == u8 || T == rune {
 	return is_alpha(c) || is_digit(c)
 }
 
-// Every byte is visible ASCII, 0x21 to 0x7e: no space, control character or
-// non-ASCII byte. For credentials and metadata text that go into URLs and header
-// values unquoted, where a space would be trimmed by one side and not the other.
+// Every byte is visible ASCII, 0x21 to 0x7e. For text sent unquoted in URLs and
+// header values, where one side may trim a space that the other keeps.
 @(private)
 text_visible :: proc(text: string) -> bool {
 	for index in 0 ..< len(text) {

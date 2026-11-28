@@ -59,13 +59,13 @@ s3_operations_use_injected_http_without_network :: proc(t: ^testing.T) {
 	}
 
 	result := s3_put(config, credentials, "a b", transmute([]u8)state.body, "text/plain", http_execute = aws_test_http)
-	testing.expect(t, result.ok && result.status == 200 && state.calls == 1)
+	testing.expect(t, result.error == .None && result.status == 200 && state.calls == 1)
 	state.method = "DELETE"
 	state.body = ""
 	result = s3_delete(config, credentials, "a b", http_execute = aws_test_http)
-	testing.expect(t, result.ok && state.calls == 2)
+	testing.expect(t, result.error == .None && state.calls == 2)
 	result = s3_put(config, {}, "a b", nil, "text/plain", http_execute = aws_test_http)
-	testing.expect(t, !result.ok && state.calls == 2, "invalid credentials never reach HTTP")
+	testing.expect(t, result.error != .None && state.calls == 2, "invalid credentials never reach HTTP")
 
 	directory, error := os.make_directory_temp("", "aws-upload-*", context.allocator)
 
@@ -82,7 +82,7 @@ s3_operations_use_injected_http_without_network :: proc(t: ^testing.T) {
 	state.method = "PUT"
 	state.file_body = true
 	result = s3_put_file(config, credentials, "a b", path, "text/plain", http_execute = aws_test_http)
-	testing.expect(t, result.ok && state.calls == 3)
+	testing.expect(t, result.error == .None && state.calls == 3)
 }
 
 S3_Time_Fixture :: struct {
@@ -115,22 +115,25 @@ s3_exact_http :: proc(request: HTTP_Request) -> ([]u8, HTTP_Result) {
 		"239f59ed55e737c77147cf55ad0c1b030b6d7ee748a7426952f9b852d5a935e5" if \
 			request.method == "PUT" else \
 			"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
-	expected := []string{fmt.tprintf("x-amz-content-sha256: %s", digest), "x-amz-date: 20130524T000000Z", "Expect:"}
-	testing.expect(s.t, len(request.headers) == 6 if request.method == "PUT" else len(request.headers) == 5)
-	for field, i in expected {
-		testing.expect_value(s.t, request.headers[i], field)
-	}
-	offset := 3
+	testing.expect(s.t, len(request.headers) == 5 if request.method == "PUT" else len(request.headers) == 4)
+	testing.expect_value(s.t, request.headers[0].name, "x-amz-content-sha256")
+	testing.expect_value(s.t, request.headers[0].value, digest)
+	testing.expect_value(s.t, request.headers[1].name, "x-amz-date")
+	testing.expect_value(s.t, request.headers[1].value, "20130524T000000Z")
+	offset := 2
 	if request.method == "PUT" {
-		testing.expect_value(s.t, request.headers[offset], "Content-Type: text/plain")
+		testing.expect_value(s.t, request.headers[offset].name, "Content-Type")
+		testing.expect_value(s.t, request.headers[offset].value, "text/plain")
 		offset += 1
 	}
-	testing.expect_value(s.t, request.headers[offset], "x-amz-security-token: fixture/token+value")
+	testing.expect_value(s.t, request.headers[offset].name, "x-amz-security-token")
+	testing.expect_value(s.t, request.headers[offset].value, "fixture/token+value")
+	testing.expect_value(s.t, request.headers[offset + 1].name, "Authorization")
 	testing.expect_value(
 		s.t,
-		request.headers[offset + 1],
+		request.headers[offset + 1].value,
 		fmt.tprintf(
-			"Authorization: AWS4-HMAC-SHA256 Credential=AKIAIOSFODNN7EXAMPLE/20130524/us-east-1/s3/aws4_request, SignedHeaders=host;x-amz-content-sha256;x-amz-date;x-amz-security-token, Signature=%s",
+			"AWS4-HMAC-SHA256 Credential=AKIAIOSFODNN7EXAMPLE/20130524/us-east-1/s3/aws4_request, SignedHeaders=host;x-amz-content-sha256;x-amz-date;x-amz-security-token, Signature=%s",
 			s.signature,
 		),
 	)
@@ -177,7 +180,7 @@ s3_at_operations_emit_deterministic_signed_wire_and_preserve_outcomes :: proc(t:
 	)
 	testing.expect(
 		t,
-		!result.ok &&
+		result.error != .None &&
 		result.status == 503 &&
 		result.error == .Unavailable &&
 		result.effect == .Response_Received &&
@@ -192,13 +195,13 @@ s3_at_operations_emit_deterministic_signed_wire_and_preserve_outcomes :: proc(t:
 	fixture.method = "DELETE"
 	fixture.signature = "703c365c9e031e61271a08e36dc622e00f12493b12901d9cf725e8f7f01f942b"
 	result = s3_delete(config, credentials, "a b/c+d", now, s3_exact_http)
-	testing.expect(t, result.ok && result.status == 204 && fixture.calls == 2)
-	// HEAD exercises the existing generic signing/request seam, not a new public
-	// S3 HEAD API. The callback is the entire wire executor; no sockets are opened.
+	testing.expect(t, result.error == .None && result.status == 204 && fixture.calls == 2)
+	// HEAD goes through the generic signing seam; there is no blocking HEAD call. The
+	// callback is the whole executor, so no socket is opened.
 	fixture.method = "HEAD"
 	fixture.signature = "fdd51dae18ee3b7b2f9a6fe56ccec529798be849c3d8f94093884fec89aaf4d2"
 	result = s3_object_request_at(config, credentials, "HEAD", "a b/c+d", nil, "", now, http_execute = s3_exact_http)
-	testing.expect(t, result.ok && fixture.calls == 3)
+	testing.expect(t, result.error == .None && fixture.calls == 3)
 	directory, error := os.make_directory_temp("", "aws-at-*", context.allocator)
 	assert(error == nil)
 	defer delete(directory)
@@ -211,14 +214,28 @@ s3_at_operations_emit_deterministic_signed_wire_and_preserve_outcomes :: proc(t:
 	fixture.signature = "ed63c9a16fbbdfc2127f409b79ffce52deaaea62ab8d39048ca5fc8d256e5b26"
 	fixture.file = true
 	result = s3_put_file(config, credentials, "a b/c+d", path, "text/plain", now, s3_exact_http)
-	testing.expect(t, result.ok && fixture.calls == 4)
+	testing.expect(t, result.error == .None && fixture.calls == 4)
 	result = s3_put(config, {}, "a b/c+d", nil, "", now, s3_exact_http)
-	testing.expect(t, !result.ok && fixture.calls == 4)
-	// Do not add parameters to any old function-value type.
-	put: proc(_: S3_Config, _: AWS_Credentials, _: string, _: []u8, _: string, _: time.Time, _: HTTP_Execute) -> S3_Result =
-		s3_put
-	file: proc(_: S3_Config, _: AWS_Credentials, _: string, _: string, _: string, _: time.Time, _: HTTP_Execute) -> S3_Result =
-		s3_put_file
+	testing.expect(t, result.error != .None && fixture.calls == 4)
+	// Consumers store these procedures in variables of these exact types: keep the parameters.
+	put: proc(
+		_: S3_Config,
+		_: AWS_Credentials,
+		_: string,
+		_: []u8,
+		_: string,
+		_: time.Time,
+		_: HTTP_Execute,
+	) -> S3_Result = s3_put
+	file: proc(
+		_: S3_Config,
+		_: AWS_Credentials,
+		_: string,
+		_: string,
+		_: string,
+		_: time.Time,
+		_: HTTP_Execute,
+	) -> S3_Result = s3_put_file
 	del: proc(_: S3_Config, _: AWS_Credentials, _: string, _: time.Time, _: HTTP_Execute) -> S3_Result = s3_delete
 	resolve: proc() -> (AWS_Credentials, bool) = aws_credentials
 	testing.expect(t, put != nil && file != nil && del != nil && resolve != nil)
@@ -304,7 +321,7 @@ s3_request_builders_sign_without_sending :: proc(t: ^testing.T) {
 		"Signature=ad440d603284fb2ae964daaf457d3c38fd30cb6fb9730fcd1476a9e3434530b2",
 	)
 	for header in remove.headers {
-		testing.expect(t, header.value != "", "the empty Expect line is not a request header")
+		testing.expect(t, header.value != "", "a sent header has a value")
 	}
 }
 
@@ -369,7 +386,11 @@ sigv4_leaves_no_secret_in_the_temporary_allocator :: proc(t: ^testing.T) {
 }
 
 // The inputs of the OpenSSL fixtures in cmd/tasks/signatures.odin.
-S3_REQUEST_FIXTURE_CREDENTIALS :: AWS_Credentials{"AKIAIOSFODNN7EXAMPLE", "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY", "fixture/token+value"}
+S3_REQUEST_FIXTURE_CREDENTIALS :: AWS_Credentials{
+	"AKIAIOSFODNN7EXAMPLE",
+	"wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+	"fixture/token+value",
+}
 
 S3_REQUEST_FIXTURE_CONFIG :: S3_Config {
 	bucket = "examplebucket",
@@ -380,19 +401,19 @@ S3_REQUEST_FIXTURE_KEY :: "a b/c+d"
 
 // What a blocking call handed to its executor. Written under aws_test_http_mutex.
 S3_Sent :: struct {
-	method, url, authorization: string,
+	method, url, authorization, ca_file: string,
 }
 
 s3_sent: S3_Sent
 
-s3_sent_record :: proc(method, url: string, headers: []string) {
+s3_sent_record :: proc(method, url: string, headers: []HTTP_Header) {
 	s3_sent = {
 		method = method,
 		url    = strings.clone(url),
 	}
-	for line in headers {
-		if strings.has_prefix(line, "Authorization: ") {
-			s3_sent.authorization = strings.clone(line[len("Authorization: "):])
+	for header in headers {
+		if header.name == "Authorization" {
+			s3_sent.authorization = strings.clone(header.value)
 		}
 	}
 }
@@ -402,9 +423,10 @@ s3_sent_http :: proc(request: HTTP_Request) -> ([]u8, HTTP_Result) {
 	return nil, {status = 200, ok = true}
 }
 
-s3_sent_get :: proc(url: string, headers: []string, timeout_ms: i64, bytes_max: int, allocator: mem.Allocator) -> ([]u8, int, S3_Get_Error) {
-	s3_sent_record("GET", url, headers)
-	return nil, 200, .None
+s3_sent_get :: proc(request: HTTP_Request) -> ([]u8, HTTP_Result) {
+	s3_sent_record(request.method, request.url, request.headers)
+	s3_sent.ca_file = request.ca_file
+	return nil, {status = 200, ok = true, transport_ok = true}
 }
 
 @(test)
@@ -432,15 +454,15 @@ s3_request_builders_sign_exactly_what_the_blocking_calls_send :: proc(t: ^testin
 		case "PUT":
 			request, built = s3_put_request(config, credentials, S3_REQUEST_FIXTURE_KEY, transmute([]u8)payload, "", now)
 			sent := s3_put(config, credentials, S3_REQUEST_FIXTURE_KEY, transmute([]u8)payload, "", now, s3_sent_http)
-			testing.expect(t, sent.ok)
+			testing.expect(t, sent.error == .None)
 		case "DELETE":
 			request, built = s3_delete_request(config, credentials, S3_REQUEST_FIXTURE_KEY, now)
 			sent := s3_delete(config, credentials, S3_REQUEST_FIXTURE_KEY, now, s3_sent_http)
-			testing.expect(t, sent.ok)
+			testing.expect(t, sent.error == .None)
 		case "GET":
 			request, built = s3_get_request(config, credentials, S3_REQUEST_FIXTURE_KEY, now)
-			_, failure := s3_get(config, credentials, S3_REQUEST_FIXTURE_KEY, 8, now, execute = s3_sent_get)
-			testing.expect_value(t, failure, S3_Get_Error.None)
+			_, failure := s3_get(config, credentials, S3_REQUEST_FIXTURE_KEY, 8, now, http_execute = s3_sent_get)
+			testing.expect_value(t, failure, S3_Error.None)
 		}
 		testing.expect(t, built, item.method)
 		testing.expect_value(t, request.method, item.method)
@@ -455,7 +477,12 @@ s3_request_builders_sign_exactly_what_the_blocking_calls_send :: proc(t: ^testin
 @(test)
 s3_head_request_matches_the_independent_fixture :: proc(t: ^testing.T) {
 	// The library has no blocking HEAD, so the OpenSSL fixture is the reference.
-	request, ok := s3_head_request(S3_REQUEST_FIXTURE_CONFIG, S3_REQUEST_FIXTURE_CREDENTIALS, S3_REQUEST_FIXTURE_KEY, time.unix(1369353600, 0))
+	request, ok := s3_head_request(
+		S3_REQUEST_FIXTURE_CONFIG,
+		S3_REQUEST_FIXTURE_CREDENTIALS,
+		S3_REQUEST_FIXTURE_KEY,
+		time.unix(1369353600, 0),
+	)
 	testing.expect(t, ok)
 	testing.expect_value(t, request.method, "HEAD")
 	testing.expect_value(t, request.url, "https://examplebucket.s3.us-east-1.amazonaws.com/a%20b/c%2Bd")
@@ -475,7 +502,14 @@ s3_head_request_matches_the_independent_fixture :: proc(t: ^testing.T) {
 s3_requests_carry_only_signed_headers_and_authorization :: proc(t: ^testing.T) {
 	now := time.unix(1369353600, 0)
 	body := "payload"
-	put, _ := s3_put_request(S3_REQUEST_FIXTURE_CONFIG, S3_REQUEST_FIXTURE_CREDENTIALS, S3_REQUEST_FIXTURE_KEY, transmute([]u8)body, "text/plain", now)
+	put, _ := s3_put_request(
+		S3_REQUEST_FIXTURE_CONFIG,
+		S3_REQUEST_FIXTURE_CREDENTIALS,
+		S3_REQUEST_FIXTURE_KEY,
+		transmute([]u8)body,
+		"text/plain",
+		now,
+	)
 	get, _ := s3_get_request(S3_REQUEST_FIXTURE_CONFIG, S3_REQUEST_FIXTURE_CREDENTIALS, S3_REQUEST_FIXTURE_KEY, now)
 	head, _ := s3_head_request(S3_REQUEST_FIXTURE_CONFIG, S3_REQUEST_FIXTURE_CREDENTIALS, S3_REQUEST_FIXTURE_KEY, now)
 	remove, _ := s3_delete_request(S3_REQUEST_FIXTURE_CONFIG, S3_REQUEST_FIXTURE_CREDENTIALS, S3_REQUEST_FIXTURE_KEY, now)
@@ -496,10 +530,16 @@ s3_requests_carry_only_signed_headers_and_authorization :: proc(t: ^testing.T) {
 
 @(test)
 s3_key_strict_refuses_traversal_and_control_characters :: proc(t: ^testing.T) {
-	for key in ([]string{"a", "a/b.txt", "reports/2026/11/file name.pdf", "a..b/c", ".hidden/x", "a/...", "caf\u00e9/\u65e5\u672c"}) {
+	for key in ([]string{
+		"a", "a/b.txt", "reports/2026/11/file name.pdf",
+		"a..b/c", ".hidden/x", "a/...", "caf\u00e9/\u65e5\u672c",
+	}) {
 		testing.expect(t, s3_key_strict(key), key)
 	}
-	for key in ([]string{"", "/a", "a/", "a//b", ".", "..", "../a", "a/../b", "a/./b", "a/..", "a\nb", "a\x00b", "a\tb", "a\x7fb"}) {
+	for key in ([]string{
+		"", "/a", "a/", "a//b", ".", "..", "../a",
+		"a/../b", "a/./b", "a/..", "a\nb", "a\x00b", "a\tb", "a\x7fb",
+	}) {
 		testing.expectf(t, !s3_key_strict(key), "%q", key)
 	}
 	longest := strings.repeat("k", S3_KEY_BYTES_MAX + 1)
@@ -535,7 +575,7 @@ S3_Get_Fixture :: struct {
 	t:                        ^testing.T,
 	calls, status, body_size: int,
 	limit:                    int,
-	error:                    S3_Get_Error,
+	error:                    S3_Error,
 	signed:                   bool,
 }
 
@@ -543,41 +583,45 @@ S3_Get_Fixture :: struct {
 s3_get_fixture: ^S3_Get_Fixture
 
 @(private)
-s3_get_fixture_execute :: proc(
-	url: string,
-	headers: []string,
-	timeout_ms: i64,
-	bytes_max: int,
-	allocator: mem.Allocator,
-) -> (
-	[]u8,
-	int,
-	S3_Get_Error,
-) {
+s3_get_fixture_execute :: proc(request: HTTP_Request) -> ([]u8, HTTP_Result) {
 	s := s3_get_fixture
 	s.calls += 1
-	testing.expect_value(s.t, url, "https://examplebucket.s3.us-east-1.amazonaws.com/a%20b/c%2Bd")
-	testing.expect_value(s.t, timeout_ms, i64(S3_GET_TIMEOUT_MS))
-	testing.expect_value(s.t, bytes_max, s.limit)
-	testing.expect_value(s.t, len(headers), 5)
+	testing.expect_value(s.t, request.method, "GET")
+	testing.expect_value(s.t, request.url, "https://examplebucket.s3.us-east-1.amazonaws.com/a%20b/c%2Bd")
+	testing.expect_value(s.t, request.timeout_ms, i64(S3_GET_TIMEOUT_MS))
+	testing.expect_value(s.t, request.response_bytes_max, s.limit)
+	testing.expect_value(s.t, len(request.headers), 4)
 	expected :=
-		"Authorization: AWS4-HMAC-SHA256 Credential=AKIAIOSFODNN7EXAMPLE/" +
+		"AWS4-HMAC-SHA256 Credential=AKIAIOSFODNN7EXAMPLE/" +
 		"20130524/us-east-1/s3/aws4_request, SignedHeaders=" +
 		"host;x-amz-content-sha256;x-amz-date;x-amz-security-token, Signature=" +
 		"a8460ec9b92745c9bc1fc7d2ef7a9e8cc186c3ab4079a824db9cdb6183315512"
-	for field in headers {
-		if field == expected {
+	for field in request.headers {
+		if field.name == "Authorization" && field.value == expected {
 			s.signed = true
 		}
 	}
-	testing.expect(s.t, strings.has_prefix(headers[0], "x-amz-content-sha256: e3b0c442"))
-	testing.expect_value(s.t, headers[1], "x-amz-date: 20130524T000000Z")
-	testing.expect_value(s.t, headers[3], "x-amz-security-token: fixture/token+value")
-	data := make([]u8, s.body_size, allocator)
+	testing.expect_value(s.t, request.headers[0].name, "x-amz-content-sha256")
+	testing.expect(s.t, strings.has_prefix(request.headers[0].value, "e3b0c442"))
+	testing.expect_value(s.t, request.headers[1].name, "x-amz-date")
+	testing.expect_value(s.t, request.headers[1].value, "20130524T000000Z")
+	testing.expect_value(s.t, request.headers[2].name, "x-amz-security-token")
+	testing.expect_value(s.t, request.headers[2].value, "fixture/token+value")
+	data := make([]u8, s.body_size, request.response_allocator)
 	for &b in data {
 		b = 42
 	}
-	return data, s.status, s.error
+	result := HTTP_Result {
+		status       = s.status,
+		ok           = s.status >= 200 && s.status <= 299,
+		transport_ok = s.status != 0,
+	}
+	if s.error == .Too_Large {
+		result.error.kind = .Body_Oversized
+	} else if s.error == .Unavailable {
+		result.ok = false
+	}
+	return data, result
 }
 
 @(test)
@@ -646,7 +690,7 @@ s3_get_maps_status_and_releases_every_failed_body :: proc(t: ^testing.T) {
 
 	cases := []struct {
 		status: int,
-		error:  S3_Get_Error,
+		error:  S3_Error,
 	} {
 		{0, .Unavailable},
 		{301, .Rejected},
@@ -673,8 +717,7 @@ s3_get_maps_status_and_releases_every_failed_body :: proc(t: ^testing.T) {
 		testing.expect(t, body == nil)
 	}
 
-	// The native executor stops reading an error body above bytes_max and reports
-	// Too_Large with the status; the status decides.
+	// A non-2xx status decides, even when the executor reports the body as oversized.
 	fixture.error = .Too_Large
 	fixture.body_size = 0
 	for item in cases {
@@ -724,45 +767,64 @@ s3_get_maps_status_and_releases_every_failed_body :: proc(t: ^testing.T) {
 	calls := fixture.calls
 
 	for bound in ([]int{-1, S3_GET_BYTES_MAX + 1}) {
-		body, e = s3_get(config, credentials, "a b/c+d", bound, execute = s3_get_fixture_execute)
+		body, e = s3_get(config, credentials, "a b/c+d", bound, http_execute = s3_get_fixture_execute)
 		testing.expect(t, body == nil && e == .Invalid_Input)
 	}
 
-	_, e = s3_get(config, {}, "key", 8, execute = s3_get_fixture_execute)
+	_, e = s3_get(config, {}, "key", 8, http_execute = s3_get_fixture_execute)
 	testing.expect_value(t, e, .Invalid_Input)
-	_, e = s3_get(config, credentials, "", 8, execute = s3_get_fixture_execute)
+	_, e = s3_get(config, credentials, "", 8, http_execute = s3_get_fixture_execute)
 	testing.expect_value(t, e, .Invalid_Input)
 	testing.expect_value(t, fixture.calls, calls)
 }
 
 @(test)
-s3_get_native_rejects_invalid_public_bounds_and_header_injection :: proc(t: ^testing.T) {
-	for item in ([]struct {
-			bound:   int,
-			timeout: i64,
-		}{{-1, 1000}, {S3_GET_BYTES_MAX + 1, 1000}, {1, 0}, {1, S3_GET_TIMEOUT_MS + 1}}) {
-		body, status, e := s3_get_native("invalid-url", nil, item.timeout, item.bound, context.allocator)
-		testing.expect(t, body == nil && status == 0 && e == .Invalid_Input)
+http_execute_rejects_invalid_bounds_and_header_injection :: proc(t: ^testing.T) {
+	base := HTTP_Request {
+		method     = "GET",
+		url        = "https://127.0.0.1:9/",
+		timeout_ms = 1000,
 	}
-
-	for header in ([]string{"missing colon", ": empty-name", "x: value\r\nInjected: yes", "x: value\x00"}) {
-		body, status, e := s3_get_native("invalid-url", {header}, 1000, 8, context.allocator)
-		testing.expect(t, body == nil && status == 0 && e == .Invalid_Input)
+	for bound in ([]int{-1, S3_GET_BYTES_MAX + 1}) {
+		request := base
+		request.response_bytes_max = bound
+		body, result := http_execute_default(request)
+		testing.expect(t, body == nil && result.status == 0 && result.error.kind == .Invalid_Config)
 	}
-
-	headers: [S3_GET_HEADERS_MAX + 1]string
-	body, status, e := s3_get_native("invalid-url", headers[:], 1000, 8, context.allocator)
-	testing.expect(t, body == nil && status == 0 && e == .Invalid_Input)
-	fmt.println("S3 GET failure bodies released by the caller allocator; native input rejected before I/O")
+	for timeout in ([]i64{0, S3_GET_TIMEOUT_MS + 1}) {
+		request := base
+		request.timeout_ms = timeout
+		body, result := http_execute_default(request)
+		testing.expect(t, body == nil && result.status == 0 && result.error.kind == .Invalid_Config)
+	}
+	for header in ([]HTTP_Header{
+		{name = "", value = "empty-name"},
+		{name = "x", value = "value\r\nInjected: yes"},
+		{name = "x", value = "value\x00"},
+	}) {
+		request := base
+		one := [1]HTTP_Header{header}
+		request.headers = one[:]
+		body, result := http_execute_default(request)
+		testing.expect(t, body == nil && result.status == 0 && result.error.kind == .Invalid_Header)
+	}
 }
 
 @(test)
-s3_get_native_trusts_the_platform_roots :: proc(t: ^testing.T) {
-	config := s3_get_native_config(1000, 0)
+http_execute_trusts_platform_roots_until_a_ca_file_is_set :: proc(t: ^testing.T) {
+	request := HTTP_Request {
+		method     = "GET",
+		url        = "https://example.com/",
+		timeout_ms = 1000,
+	}
+	config := http_execute_config(request, true)
 	testing.expect(t, config.tls.roots == nil, "nil roots are the platform's roots")
 	testing.expect(t, config.tls.client_credentials == nil && config.tls.session_cache == nil)
-	testing.expect_value(t, config.max_body_size, 1)
+	testing.expect_value(t, config.max_body_size, HTTP_RESPONSE_LIMIT)
 	testing.expect(t, !config.allow_http && config.max_redirects == 0 && !config.http3)
+	request.response_bytes_max = 1
+	config = http_execute_config(request, true)
+	testing.expect_value(t, config.max_body_size, 1)
 }
 
 S3_Observer_Record :: struct {
@@ -800,17 +862,17 @@ s3_observer_reports_sent_requests_and_their_outcome :: proc(t: ^testing.T) {
 	aws_test_http_state = &state
 	defer aws_test_http_state = nil
 	result := s3_delete(config, credentials, "a b", http_execute = aws_test_http)
-	testing.expect(t, result.ok)
+	testing.expect(t, result.error == .None)
 	testing.expect_value(t, s3_observer_record, S3_Observer_Record{calls = 1})
 
 	state.status = 503
 	state.ok = false
 	result = s3_delete(config, credentials, "a b", http_execute = aws_test_http)
-	testing.expect(t, !result.ok)
+	testing.expect(t, result.error != .None)
 	testing.expect_value(t, s3_observer_record, S3_Observer_Record{calls = 2, failures = 1})
 
 	result = s3_delete(config, {}, "a b", http_execute = aws_test_http)
-	testing.expect(t, !result.ok && state.calls == 2, "invalid credentials never reach HTTP")
+	testing.expect(t, result.error != .None && state.calls == 2, "invalid credentials never reach HTTP")
 	testing.expect_value(t, s3_observer_record.calls, 2)
 }
 
@@ -833,7 +895,7 @@ s3_observer_counts_a_missing_object_as_an_answer :: proc(t: ^testing.T) {
 	}
 	cases := []struct {
 		status:   int,
-		error:    S3_Get_Error,
+		error:    S3_Error,
 		failures: int,
 	}{{200, .None, 0}, {404, .Not_Found, 0}, {403, .Rejected, 1}, {503, .Unavailable, 2}}
 	for item, index in cases {
@@ -853,8 +915,8 @@ s3_observer_counts_a_missing_object_as_an_answer :: proc(t: ^testing.T) {
 		testing.expect_value(t, s3_observer_record.failures, item.failures)
 	}
 
-	_, e := s3_get(config, credentials, "", 8, allocator = context.allocator, execute = s3_get_fixture_execute)
-	testing.expect_value(t, e, S3_Get_Error.Invalid_Input)
+	_, e := s3_get(config, credentials, "", 8, allocator = context.allocator, http_execute = s3_get_fixture_execute)
+	testing.expect_value(t, e, S3_Error.Invalid_Input)
 	testing.expect_value(t, s3_observer_record.calls, len(cases))
 
 	// A 404 whose body exceeded bytes_max is still an answer, not a failure.
@@ -872,7 +934,7 @@ s3_observer_counts_a_missing_object_as_an_answer :: proc(t: ^testing.T) {
 	)
 	fixture.error = .None
 	testing.expect(t, body == nil)
-	testing.expect_value(t, e2, S3_Get_Error.Not_Found)
+	testing.expect_value(t, e2, S3_Error.Not_Found)
 	testing.expect_value(t, s3_observer_record.calls, len(cases) + 1)
 	testing.expect_value(t, s3_observer_record.failures, failures)
 }
@@ -895,26 +957,27 @@ s3_endpoint_is_a_host_and_port_only :: proc(t: ^testing.T) {
 			"https://example.com#f",
 			"https://exämple.com",
 		}) {
-		testing.expect(t, s3_config_error({bucket = "examplebucket", region = "us-east-1", endpoint = endpoint}) != "", endpoint)
+		testing.expect(
+			t,
+			s3_config_error({bucket = "examplebucket", region = "us-east-1", endpoint = endpoint}) != "",
+			endpoint,
+		)
 	}
 }
 
 @(test)
-s3_get_refuses_a_private_ca_on_the_native_executor :: proc(t: ^testing.T) {
+s3_get_passes_ca_file_to_the_executor :: proc(t: ^testing.T) {
 	// The blocking calls report to the process-wide observer, which other tests count.
 	sync.mutex_lock(&aws_test_http_mutex)
 	defer sync.mutex_unlock(&aws_test_http_mutex)
 	context.allocator = context.temp_allocator
 	config := S3_REQUEST_FIXTURE_CONFIG
 	config.ca_file = "private-ca.pem"
-	// Refused before any connection: the native path would trust the system roots.
-	_, native := s3_get(config, S3_REQUEST_FIXTURE_CREDENTIALS, "key", 8)
-	testing.expect_value(t, native, S3_Get_Error.Invalid_Input)
-	// An injected executor owns its own trust.
 	s3_sent = {}
-	_, injected := s3_get(config, S3_REQUEST_FIXTURE_CREDENTIALS, "key", 8, execute = s3_sent_get)
-	testing.expect_value(t, injected, S3_Get_Error.None)
+	_, injected := s3_get(config, S3_REQUEST_FIXTURE_CREDENTIALS, "key", 8, http_execute = s3_sent_get)
+	testing.expect_value(t, injected, S3_Error.None)
 	testing.expect_value(t, s3_sent.method, "GET")
+	testing.expect_value(t, s3_sent.ca_file, "private-ca.pem")
 }
 
 @(test)
@@ -934,7 +997,13 @@ signing_leaves_no_secret_in_the_temporary_allocator_for_any_operation :: proc(t:
 		_, head := s3_head_request(S3_REQUEST_FIXTURE_CONFIG, credentials, "key", now)
 		_, remove := s3_delete_request(S3_REQUEST_FIXTURE_CONFIG, credentials, "key", now)
 		_, url := s3_download_url(S3_REQUEST_FIXTURE_CONFIG, credentials, "key", 60, now)
-		headers := ses_headers("us-east-1", credentials, "email.us-east-1.amazonaws.com", "20130524T000000Z", transmute([]u8)body)
+		headers := ses_headers(
+			"us-east-1",
+			credentials,
+			"email.us-east-1.amazonaws.com",
+			"20130524T000000Z",
+			transmute([]u8)body,
+		)
 		testing.expect(t, put && get && head && remove && url && len(headers) == 3)
 	}
 	testing.expect(t, arena.offset > 0)
@@ -961,7 +1030,11 @@ s3_endpoint_is_signed_as_written_and_decides_the_bucket_position :: proc(t: ^tes
 			"https://[::1]9000",
 			"https://[::1]:443",
 		}) {
-		testing.expect(t, s3_config_error({bucket = "examplebucket", region = "us-east-1", endpoint = endpoint}) != "", endpoint)
+		testing.expect(
+			t,
+			s3_config_error({bucket = "examplebucket", region = "us-east-1", endpoint = endpoint}) != "",
+			endpoint,
+		)
 	}
 	for endpoint in ([]string{"https://example.com:8443", "https://example.com:1", "https://example.com:65535", "https://[::1]", "https://[fe80::1]:9000"}) {
 		testing.expect_value(t, s3_config_error({bucket = "examplebucket", region = "us-east-1", endpoint = endpoint}), "")
@@ -1006,7 +1079,7 @@ a_file_upload_without_its_digest_is_not_sent :: proc(t: ^testing.T) {
 		7,
 		http_execute = s3_sent_http,
 	)
-	testing.expect(t, !result.ok)
+	testing.expect(t, result.error != .None)
 	testing.expect_value(t, s3_sent.method, "")
 }
 
@@ -1023,11 +1096,31 @@ s3_validation_http :: proc(request: HTTP_Request) -> ([]u8, HTTP_Result) {
 	s3_validation_count.calls += 1
 	s3_validation_count.upload_size = request.upload_size
 	for header in request.headers {
-		if strings.has_prefix(header, "x-amz-content-sha256: ") {
-			s3_validation_count.digest = strings.clone(header[len("x-amz-content-sha256: "):], context.temp_allocator)
+		if header.name == "x-amz-content-sha256" {
+			s3_validation_count.digest = strings.clone(header.value, context.temp_allocator)
 		}
 	}
 	return nil, {status = 200, ok = true, transport_ok = true}
+}
+
+@(test)
+s3_config_check_names_each_configuration_failure :: proc(t: ^testing.T) {
+	cases := []struct {
+		config:  S3_Config,
+		error:   S3_Config_Error,
+		text:    string,
+	} {
+		{{bucket = "examplebucket", region = "us-east-1"}, .None, ""},
+		{{bucket = ""}, .Not_Configured, ""},
+		{{bucket = "ab", region = "us-east-1"}, .Bucket_Or_Region_Missing, "S3 requires AWS_S3_BUCKET and AWS_REGION"},
+		{{bucket = "Abc", region = "us-east-1"}, .Invalid_Bucket, "Invalid S3 bucket name"},
+		{{bucket = "abc", region = "US-EAST-1"}, .Invalid_Region, "Invalid AWS region"},
+		{{bucket = "abc", region = "us-east-1", endpoint = "http://example.com"}, .Invalid_Endpoint, "S3 endpoint must be an HTTPS origin"},
+	}
+	for item in cases {
+		testing.expect_value(t, s3_config_check(item.config), item.error)
+		testing.expect_value(t, s3_config_error(item.config), item.text)
+	}
 }
 
 @(test)
@@ -1113,7 +1206,7 @@ s3_put_file_hashes_files_larger_than_its_buffer :: proc(t: ^testing.T) {
 	config := S3_Config{bucket = "examplebucket", region = "us-east-1"}
 	s3_validation_count = {}
 	result := s3_put_file(config, credentials, "big", path, "text/plain", http_execute = s3_validation_http)
-	testing.expect(t, result.ok)
+	testing.expect(t, result.error == .None)
 	testing.expect_value(t, s3_validation_count.calls, 1)
 	testing.expect_value(t, s3_validation_count.upload_size, i64(SIZE))
 	testing.expect_value(t, s3_validation_count.digest, string(expected))
@@ -1168,13 +1261,13 @@ put_timeout_follows_body_size :: proc(t: ^testing.T) {
 		s3_timeout_probe = {}
 		result := s3_put(config, credentials, "key", body, "text/plain", http_execute = s3_timeout_http)
 		delete(body)
-		testing.expect(t, result.ok && s3_timeout_probe.calls == 1)
+		testing.expect(t, result.error == .None && s3_timeout_probe.calls == 1)
 		testing.expect_value(t, s3_timeout_probe.timeout_ms, size.timeout)
 	}
 
 	s3_timeout_probe = {}
 	result := s3_delete(config, credentials, "key", http_execute = s3_timeout_http)
-	testing.expect(t, result.ok && s3_timeout_probe.calls == 1)
+	testing.expect(t, result.error == .None && s3_timeout_probe.calls == 1)
 	testing.expect_value(t, s3_timeout_probe.timeout_ms, 15000)
 
 	directory, error := os.make_directory_temp("", "aws-upload-*", context.allocator)
@@ -1190,7 +1283,7 @@ put_timeout_follows_body_size :: proc(t: ^testing.T) {
 	testing.expect(t, os.write_entire_file(path, "payload") == nil)
 	s3_timeout_probe = {}
 	result = s3_put_file(config, credentials, "key", path, "text/plain", http_execute = s3_timeout_http)
-	testing.expect(t, result.ok && s3_timeout_probe.calls == 1)
+	testing.expect(t, result.error == .None && s3_timeout_probe.calls == 1)
 	testing.expect_value(t, s3_timeout_probe.timeout_ms, 120000)
 }
 
@@ -1222,16 +1315,19 @@ put_and_delete_report_typed_outcomes :: proc(t: ^testing.T) {
 		want:   S3_Result,
 	}
 	cases := []Case {
-		{{status = 200, ok = true, transport_ok = true}, {200, true, .None, .Response_Received}},
-		{{status = 403, transport_ok = true}, {403, false, .Rejected, .Response_Received}},
-		{{status = 404, transport_ok = true}, {404, false, .Not_Found, .Response_Received}},
-		{{status = 503, transport_ok = true}, {503, false, .Unavailable, .Response_Received}},
-		{{status = 429, transport_ok = true}, {429, false, .Unavailable, .Response_Received}},
-		{{status = 200, ok = false}, {200, false, .Unavailable, .Response_Received}},
-		{{status = 0, error = {kind = .IO_Failed, write_effect = .Unknown}}, {0, false, .Unavailable, .Unknown}},
-		{{status = 0, error = {kind = .Invalid_Config, write_effect = .Not_Sent}}, {0, false, .Invalid_Input, .Not_Sent}},
-		{{status = 0, error = {kind = .TLS_Failed, tls_error = .Unknown_CA, write_effect = .Not_Sent}}, {0, false, .Rejected, .Not_Sent}},
-		{{status = 0}, {0, false, .Unavailable, .Unknown}},
+		{{status = 200, ok = true, transport_ok = true}, {200, .None, .Response_Received}},
+		{{status = 403, transport_ok = true}, {403, .Rejected, .Response_Received}},
+		{{status = 404, transport_ok = true}, {404, .Not_Found, .Response_Received}},
+		{{status = 503, transport_ok = true}, {503, .Unavailable, .Response_Received}},
+		{{status = 429, transport_ok = true}, {429, .Unavailable, .Response_Received}},
+		{{status = 200, ok = false}, {200, .Unavailable, .Response_Received}},
+		{{status = 0, error = {kind = .IO_Failed, write_effect = .Unknown}}, {0, .Unavailable, .Unknown}},
+		{{status = 0, error = {kind = .Invalid_Config, write_effect = .Not_Sent}}, {0, .Invalid_Input, .Not_Sent}},
+		{
+			{status = 0, error = {kind = .TLS_Failed, tls_error = .Unknown_CA, write_effect = .Not_Sent}},
+			{0, .Rejected, .Not_Sent},
+		},
+		{{status = 0}, {0, .Unavailable, .Unknown}},
 	}
 	for c in cases {
 		fixture.result = c.answer
@@ -1400,7 +1496,14 @@ signing_one_request_allocates_little :: proc(t: ^testing.T) {
 	body := "payload"
 	{
 		context.temp_allocator = mem.tracking_allocator(&tracking)
-		_, ok := s3_put_request({bucket = "examplebucket", region = "us-east-1"}, credentials, "a b/c", transmute([]u8)body, "text/plain", time.unix(1369353600, 0))
+		_, ok := s3_put_request(
+			{bucket = "examplebucket", region = "us-east-1"},
+			credentials,
+			"a b/c",
+			transmute([]u8)body,
+			"text/plain",
+			time.unix(1369353600, 0),
+		)
 		testing.expect(t, ok)
 	}
 	testing.expectf(t, tracking.total_allocation_count <= 4, "%d allocations", tracking.total_allocation_count)
@@ -1418,7 +1521,14 @@ signing_copies_the_session_token_once :: proc(t: ^testing.T) {
 	body := "payload"
 	{
 		context.temp_allocator = mem.arena_allocator(&arena)
-		request, ok := s3_put_request(S3_REQUEST_FIXTURE_CONFIG, credentials, "key", transmute([]u8)body, "text/plain", time.unix(1369353600, 0))
+		request, ok := s3_put_request(
+			S3_REQUEST_FIXTURE_CONFIG,
+			credentials,
+			"key",
+			transmute([]u8)body,
+			"text/plain",
+			time.unix(1369353600, 0),
+		)
 		testing.expect(t, ok)
 		testing.expect_value(t, s3_request_header(request, "x-amz-security-token"), token)
 	}

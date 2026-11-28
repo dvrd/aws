@@ -3,8 +3,9 @@ version: '3'
 silent: true
 
 # Every task is a command of cmd/tasks, an Odin program built to build/tasks.
-# ODIN selects the compiler; WEBTOOLS_SHARED selects the shared collection that
-# provides the dependencies (default ~/dev/oss/Odin/shared).
+# ODIN selects the compiler. The dependencies are the pins of .krs/packages.json,
+# fetched once per lock into build/shared; WEBTOOLS_SHARED selects another collection instead (for
+# example ~/dev/oss/Odin/shared, to build against live checkouts).
 
 tasks:
   check:
@@ -15,17 +16,30 @@ tasks:
       - build/tasks check
 
   check:fast:
-    desc: Type-check and run the unit tests only (the layout rule included)
+    desc: Tidy, then type-check and run the unit tests only
     deps: [tasks]
     cmds:
+      - build/tasks tidy
       - build/tasks build
       - build/tasks test --package unit
+
+  tidy:
+    desc: Check procedure length, line length and banned patterns
+    deps: [tasks]
+    cmds:
+      - build/tasks tidy
 
   deps:
     desc: Compare the shared collection with the pins in .krs/packages.json
     deps: [tasks]
     cmds:
       - build/tasks deps {{.CLI_ARGS}}
+
+  deps:install:
+    desc: Fetch the packages pinned in .krs/packages.json into build/shared
+    deps: [tasks]
+    cmds:
+      - build/tasks deps:install
 
   hooks:install:
     desc: Run task check on every commit before it is pushed
@@ -62,6 +76,15 @@ tasks:
     deps: [tasks]
     cmds:
       - build/tasks test {{.CLI_ARGS}}
+
+  fuzz:
+    desc: Run the fuzz suite with a printed seed
+    summary: |
+      task fuzz
+      task fuzz -- --seed 1 --rounds 10000
+    deps: [tasks]
+    cmds:
+      - build/tasks fuzz {{.CLI_ARGS}}
 
   test:signatures:
     desc: Check the SigV4 reference signatures by recomputing them with OpenSSL

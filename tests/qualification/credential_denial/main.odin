@@ -40,7 +40,7 @@ hex_id :: proc(value: string) -> bool {
 }
 scope_valid :: proc(bucket, region, key: string) -> bool {
 	if !strings.has_prefix(bucket, "webtools-qualification-") ||
-	   aws.s3_config_error({bucket = bucket, region = region}) != "" ||
+	   aws.s3_config_check({bucket = bucket, region = region}) != .None ||
 	   len(region) > 32 ||
 	   len(region) == 0 {
 		return false

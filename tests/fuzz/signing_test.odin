@@ -36,7 +36,7 @@ fuzz_requests_are_well_formed_for_any_key_and_configuration :: proc(t: ^testing.
 		}
 		built += 1
 		fuzz_ok(t, config.bucket != "" && key != "", round, "empty")
-		// The accepted-configuration rule, stated independently of s3_config_error.
+		// The accepted-configuration rule, stated independently of s3_config_check.
 		fuzz_ok(t, len(config.bucket) >= 3 && len(config.bucket) <= 63, round, config.bucket)
 		for character in transmute([]u8)config.bucket {
 			valid := (character >= 'a' && character <= 'z') ||

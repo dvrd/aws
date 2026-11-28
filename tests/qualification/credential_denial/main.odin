@@ -3,7 +3,6 @@ package main
 import aws "shared:aws"
 import "core:encoding/json"
 import "core:fmt"
-import "core:mem"
 import "core:os"
 import "core:strings"
 import "core:time"
@@ -66,28 +65,20 @@ scope_valid :: proc(bucket, region, key: string) -> bool {
 	return hex_id(parts[2][:32])
 }
 
-// Records only the status and a count, then delegates to the native executor: verified TLS,
-// no redirects, no replay. No XML is kept.
-capture_get :: proc(
-	url: string,
-	headers: []aws.HTTP_Header,
-	timeout_ms: i64,
-	bytes_max: int,
-	allocator: mem.Allocator,
-) -> (
-	[]u8,
-	int,
-	aws.S3_Get_Error,
-) {
+// Records only the status and a count, then delegates to the default executor: verified TLS,
+// no redirects, no replay. The wait is at most 10 s. No XML is kept.
+capture_get :: proc(request: aws.HTTP_Request) -> ([]u8, aws.HTTP_Result) {
 	capture := cast(^Capture)context.user_ptr
 	assert(capture != nil)
 	if capture.calls != 0 {
-		return nil, 0, .Invalid_Input
+		return nil, {error = {kind = .Invalid_Config, phase = .Configuration, write_effect = .Not_Sent}}
 	}
 	capture.calls += 1
-	body, status, error := aws.s3_get_native(url, headers, min(timeout_ms, 10000), bytes_max, allocator)
-	capture.status = status
-	return body, status, error
+	forward := request
+	forward.timeout_ms = min(request.timeout_ms, 10000)
+	body, result := aws.http_execute_default(forward)
+	capture.status = result.status
+	return body, result
 }
 result_of :: proc(capture: Capture, error: aws.S3_Get_Error) -> Result {
 	result := Result {
@@ -125,7 +116,7 @@ run :: proc(args: []string) -> Result {
 		args[6],
 		1024,
 		time.now(),
-		execute = capture_get,
+		http_execute = capture_get,
 	)
 	defer delete(body)
 

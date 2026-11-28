@@ -35,6 +35,7 @@ Blocking calls
 	s3_put_file       hashes the file, then up to 120 s      none: run it on a worker
 	s3_delete         15 s                                   s3_delete_request
 	s3_get            120 s, body at most 64 MiB             s3_get_request
+	                  same HTTP seam as PUT and DELETE; ca_file is honoured
 	ses_send          15 s                                   none
 	aws_credentials   three metadata calls of 1500 ms        see Credentials
 	credential_refresh  three metadata calls of 1500 ms      a maintenance thread
@@ -49,6 +50,7 @@ Allocators and lifetimes
     a transport that copies it before either is released. The signature is
     bound to the signing time: build a new request for a late retry.
   - s3_get's body uses the allocator it is given and belongs to the caller.
+    GET uses the same HTTP executor as PUT and DELETE, and honours ca_file.
   - A Credential_Lease borrows the cache's storage until credential_lease_release.
     The cache keeps one copy of the secret and wipes it when it is replaced and
     no lease holds it.

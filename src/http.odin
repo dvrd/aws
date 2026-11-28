@@ -17,15 +17,19 @@ HTTP_Header :: struct {
 }
 
 // One buffered request. Optional upload_file streams upload_size bytes instead of body.
+// response_bytes_max of 0 means HTTP_RESPONSE_LIMIT. A zero response_allocator
+// copies the body into context.temp_allocator; a set allocator owns it.
 HTTP_Request :: struct {
-	method, url: string,
-	body:        []u8,
-	headers:     []HTTP_Header,
-	ca_file:     string,
-	allow_http:  bool,
-	timeout_ms:  i64,
-	upload_file: ^os.File,
-	upload_size: i64,
+	method, url:         string,
+	body:                []u8,
+	headers:             []HTTP_Header,
+	ca_file:             string,
+	allow_http:          bool,
+	timeout_ms:          i64,
+	upload_file:         ^os.File,
+	upload_size:         i64,
+	response_bytes_max:  int,
+	response_allocator:  mem.Allocator,
 }
 
 // A complete HTTP response can be non-2xx without a transport failure.
@@ -43,7 +47,8 @@ HTTP_RESPONSE_LIMIT :: 64 * 1024
 HTTP_TIMEOUT_MAX_MS :: 120000
 
 // Default HTTP_Execute, over surf.execute. No redirects or proxies. The response
-// body is returned in context.temp_allocator, at most HTTP_RESPONSE_LIMIT bytes.
+// body is at most response_bytes_max bytes, or HTTP_RESPONSE_LIMIT when that is 0.
+// A set response_allocator owns the body; otherwise it is copied into context.temp_allocator.
 http_execute_default :: proc(request: HTTP_Request) -> ([]u8, HTTP_Result) {
 	if failure := http_request_validate(request); failure.kind != .None {
 		return nil, {error = failure}
@@ -70,13 +75,7 @@ http_execute_default :: proc(request: HTTP_Request) -> ([]u8, HTTP_Result) {
 	if request.upload_file != nil || (method != .PUT && method != .POST) {
 		payload = nil
 	}
-	timeout := time.Duration(request.timeout_ms) * time.Millisecond
-	config := surf.Config {
-		timeout       = timeout,
-		setup_timeout = min(timeout, 5 * time.Second),
-		allow_http    = !parsed.secure,
-		max_body_size = HTTP_RESPONSE_LIMIT,
-	}
+	config := http_execute_config(request, parsed.secure)
 	// Kept until this procedure returns.
 	roots: ^surf.Trust_Roots
 	defer if roots != nil {
@@ -102,12 +101,19 @@ http_execute_default :: proc(request: HTTP_Request) -> ([]u8, HTTP_Result) {
 	}
 	response: surf.Response
 	error: surf.HTTP_Error
+	owned := request.response_allocator.procedure != nil
 	if request.upload_file != nil {
 		source := surf.Upload_Source {
 			stream         = os.to_stream(request.upload_file),
 			content_length = request.upload_size,
 		}
-		response, error = surf.execute_upload(call, source, config)
+		if owned {
+			response, error = surf.execute_upload(call, source, config, request.response_allocator)
+		} else {
+			response, error = surf.execute_upload(call, source, config)
+		}
+	} else if owned {
+		response, error = surf.execute(call, config, request.response_allocator)
 	} else {
 		response, error = surf.execute(call, config)
 	}
@@ -119,6 +125,20 @@ http_execute_default :: proc(request: HTTP_Request) -> ([]u8, HTTP_Result) {
 		status       = response.status,
 		ok           = response.status >= 200 && response.status < 300,
 		transport_ok = true,
+	}
+	if owned {
+		data, taken_ok := s3_get_body_take(&response, request.response_allocator)
+		if !taken_ok {
+			result.ok, result.transport_ok = false, false
+			result.error = {
+				kind         = .Allocation_Failed,
+				phase        = .Read,
+				status       = result.status,
+				write_effect = .Response_Received,
+			}
+			return nil, result
+		}
+		return data, result
 	}
 	data, copy_error := make([]u8, len(response.body), context.temp_allocator)
 	if copy_error != nil {
@@ -136,8 +156,44 @@ http_execute_default :: proc(request: HTTP_Request) -> ([]u8, HTTP_Result) {
 	return data, result
 }
 
-// The checks made before anything else: URL and scheme, method token, timeout
-// and upload size, and header names and values free of CR, LF and NUL.
+// The Surf config for one request. Nil roots trust the platform's roots; a ca_file
+// replaces them after this returns. max_redirects stays 0 and HTTP/3 stays off.
+@(private)
+http_execute_config :: proc(request: HTTP_Request, secure: bool) -> surf.Config {
+	timeout := time.Duration(request.timeout_ms) * time.Millisecond
+	bound := request.response_bytes_max
+	if bound == 0 {
+		bound = HTTP_RESPONSE_LIMIT
+	}
+	return {
+		timeout       = timeout,
+		setup_timeout = min(timeout, 5 * time.Second),
+		allow_http    = !secure,
+		max_body_size = bound,
+	}
+}
+
+// Gives the caller a body to free with delete(body, allocator). A non-empty body surf can
+// hand over was allocated with allocator and starts at the allocation, so it is taken as is;
+// anything else is copied. response must still be destroyed; ok is false when the copy fails.
+@(private)
+s3_get_body_take :: proc(response: ^surf.Response, allocator: mem.Allocator) -> (body: []u8, ok: bool) {
+	if len(response.body) > 0 {
+		chunk, take_error := surf.response_take_body(response)
+		if take_error.kind == .None {
+			return chunk.data, true
+		}
+	}
+	copied, allocation_error := make([]u8, len(response.body), allocator)
+	if allocation_error != nil {
+		return nil, false
+	}
+	copy(copied, response.body)
+	return copied, true
+}
+
+// The checks made before anything else: URL and scheme, method token, timeout,
+// upload size and response bound, and header names and values free of CR, LF and NUL.
 http_request_validate :: proc(request: HTTP_Request) -> surf.HTTP_Error {
 	parsed, parse_error := async.http_url_parse(request.url)
 	if parse_error.kind != .None {
@@ -150,6 +206,9 @@ http_request_validate :: proc(request: HTTP_Request) -> surf.HTTP_Error {
 		return http_refused(.Invalid_Method)
 	}
 	if request.timeout_ms <= 0 || request.timeout_ms > HTTP_TIMEOUT_MAX_MS || request.upload_size < 0 {
+		return http_refused(.Invalid_Config)
+	}
+	if request.response_bytes_max < 0 || request.response_bytes_max > S3_GET_BYTES_MAX {
 		return http_refused(.Invalid_Config)
 	}
 	for header in request.headers {

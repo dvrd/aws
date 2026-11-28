@@ -1,7 +1,6 @@
 package main
 import aws "shared:aws"
 import "core:encoding/json"
-import "core:mem"
 import "core:strings"
 import "core:testing"
 
@@ -11,30 +10,20 @@ Observed_Fixture :: struct {
 	body, token, url:     string,
 	sequence:             bool,
 }
-observed_fixture_get :: proc(
-	url: string,
-	headers: []aws.HTTP_Header,
-	timeout: i64,
-	bound: int,
-	allocator: mem.Allocator,
-) -> (
-	[]u8,
-	int,
-	aws.S3_Get_Error,
-) {
+observed_fixture_get :: proc(request: aws.HTTP_Request) -> ([]u8, aws.HTTP_Result) {
 	s := cast(^Observed_Fixture)context.user_ptr
 	s.gets += 1
-	testing.expect_value(s.t, timeout, aws.S3_GET_TIMEOUT_MS)
-	testing.expect_value(s.t, bound, 1024)
+	testing.expect_value(s.t, request.timeout_ms, aws.S3_GET_TIMEOUT_MS)
+	testing.expect_value(s.t, request.response_bytes_max, 1024)
 	if s.url == "" {
-		s.url = strings.clone(url)
+		s.url = strings.clone(request.url)
 	} else {
-		testing.expect_value(s.t, url, s.url)
+		testing.expect_value(s.t, request.url, s.url)
 	}
 	if s.token != "" {
 		found := false
 
-		for header in headers {
+		for header in request.headers {
 			if header.name == "x-amz-security-token" {
 				found = header.value == s.token
 			}
@@ -51,9 +40,9 @@ observed_fixture_get :: proc(
 				? "<Error><Code>NoSuchKey</Code></Error>" \
 				: "<Error><Code>AccessDenied</Code><Message>private-fault</Message></Error>"
 	}
-	body := make([]u8, len(text), allocator)
+	body := make([]u8, len(text), request.response_allocator)
 	copy(body, transmute([]u8)text)
-	return body, status, .None
+	return body, {status = status, ok = status >= 200 && status <= 299, transport_ok = status != 0}
 }
 observed_fixture_write :: proc(_: aws.HTTP_Request) -> ([]u8, aws.HTTP_Result) {
 	s := cast(^Observed_Fixture)context.user_ptr
@@ -179,11 +168,16 @@ production_observer_uses_native_default_guards_and_refuses_second_execution :: p
 	previous := context.user_ptr
 	context.user_ptr = &capture
 	defer context.user_ptr = previous
-	body, status, error := observed_get("invalid-url", nil, 0, 8, context.allocator)
-	testing.expect(t, body == nil && status == 0 && error == .Invalid_Input)
-	direct, direct_status, direct_error := aws.s3_get_native("invalid-url", nil, 0, 8, context.allocator)
-	testing.expect(t, direct == nil && direct_status == status && direct_error == error)
+	request := aws.HTTP_Request {
+		method     = "GET",
+		url        = "https://127.0.0.1:9/",
+		timeout_ms = 0,
+	}
+	body, result := observed_get(request)
+	testing.expect(t, body == nil && result.status == 0 && result.error.kind == .Invalid_Config)
+	direct, direct_result := aws.http_execute_default(request)
+	testing.expect(t, direct == nil && direct_result.status == result.status && direct_result.error.kind == result.error.kind)
 	testing.expect(t, capture.calls == 1 && capture.status == 0 && capture.code == .None)
-	_, _, repeated := observed_get("invalid-url", nil, 0, 8, context.allocator)
-	testing.expect(t, repeated == .Invalid_Input && capture.calls == 1)
+	_, repeated := observed_get(request)
+	testing.expect(t, repeated.error.kind == .Invalid_Config && capture.calls == 1)
 }

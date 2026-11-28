@@ -10,7 +10,7 @@ import "core:time"
 PAYLOAD_PREFIX :: "odin-aws-qualification:"
 Probe_Executors :: struct {
 	write: aws.HTTP_Execute,
-	get:   aws.S3_Get_Execute,
+	get:   aws.HTTP_Execute,
 }
 
 SES_Capture :: struct {
@@ -112,7 +112,7 @@ object_read :: proc(
 	previous := context.user_ptr
 	context.user_ptr = &capture
 	defer context.user_ptr = previous
-	body, error = aws.s3_get(config, credentials, key, 1024, execute = observed_get)
+	body, error = aws.s3_get(config, credentials, key, 1024, http_execute = observed_get)
 	defer delete(body)
 	result.s3_kind = error
 	result.read_status, result.read_error_code = capture.status, capture.code

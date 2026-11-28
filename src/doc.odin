@@ -74,5 +74,11 @@ Limits
 	CREDENTIAL_STATIC_REFRESH   15 minutes  credentials without an expiry are read again after this
 	S3_GET_BYTES_MAX            64 MiB      largest body s3_get accepts
 	S3_GET_TIMEOUT_MS           120000      s3_get timeout
+	CREDENTIAL_METADATA_TIMEOUT_MS  1500    one ECS or EC2 metadata call
+	SES_ADDRESS_BYTES           254         longest sender or recipient ses_send accepts
+	SES_SUBJECT_BYTES           200         longest subject ses_send accepts
+	SES_TEXT_BYTES              8192        longest text body ses_send accepts
+	SES_TIMEOUT_MS              15000       ses_send timeout
+	READ_PATH_BYTES             4096        longest path read_limited accepts
 */
 package aws

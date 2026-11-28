@@ -6,6 +6,9 @@ import "core:os"
 import "core:strings"
 
 FILE_BYTES_MAX :: 64 << 20
+
+// Longest path read_limited accepts.
+READ_PATH_BYTES :: 4096
 Read_Error_Kind :: enum {
 	None,
 	Invalid_Input,
@@ -32,7 +35,7 @@ read_limited :: proc(
 	[]u8,
 	Read_Error,
 ) {
-	if path == "" || len(path) > 4096 || strings.contains_rune(path, 0) || size_max < 1 || size_max > FILE_BYTES_MAX {
+	if path == "" || len(path) > READ_PATH_BYTES || strings.contains_rune(path, 0) || size_max < 1 || size_max > FILE_BYTES_MAX {
 		return nil, {kind = .Invalid_Input}
 	}
 

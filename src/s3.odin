@@ -54,12 +54,12 @@ S3_Write_Effect :: enum u8 {
 	Response_Received,
 }
 
-// The outcome of a PUT or DELETE. status is 0 when no answer arrived; ok is error == .None.
-// A 2xx whose body could not be read is Unavailable with Response_Received: S3 stored the
-// object, and a retry is safe because PUT and DELETE are idempotent.
+// The outcome of a PUT or DELETE. status is 0 when no answer arrived. Success is
+// error == .None. A 2xx whose body could not be read is Unavailable with
+// Response_Received: S3 stored the object, and a retry is safe because PUT and
+// DELETE are idempotent.
 S3_Result :: struct {
 	status: int,
-	ok:     bool,
 	error:  S3_Error,
 	effect: S3_Write_Effect,
 }
@@ -77,36 +77,59 @@ load_s3_config :: proc() -> S3_Config {
 	return config
 }
 
-s3_config_error :: proc(config: S3_Config) -> string {
+// Why a configuration cannot sign a request. Not_Configured is an empty bucket:
+// S3 is not in use, and the string wrapper reports it as no error.
+S3_Config_Error :: enum {
+	None,
+	Not_Configured,
+	Bucket_Or_Region_Missing,
+	Invalid_Bucket,
+	Invalid_Region,
+	Invalid_Endpoint,
+}
+
+s3_config_check :: proc(config: S3_Config) -> S3_Config_Error {
 	if config.bucket == "" {
-		return ""
+		return .Not_Configured
 	}
-
 	if len(config.bucket) < 3 || len(config.bucket) > 63 || config.region == "" {
-		return "S3 requires AWS_S3_BUCKET and AWS_REGION"
+		return .Bucket_Or_Region_Missing
 	}
-
 	for ch in config.bucket {
 		if !is_lower(ch) && !is_digit(ch) && ch != '-' && ch != '.' {
-			return "Invalid S3 bucket name"
+			return .Invalid_Bucket
 		}
 	}
-
 	for ch in config.region {
 		if !region_char_valid(ch) {
-			return "Invalid AWS region"
+			return .Invalid_Region
 		}
 	}
-
 	if config.endpoint != "" {
-		if !strings.has_prefix(config.endpoint, "https://") || len(config.endpoint) <= 8 {
-			return "S3 endpoint must be an HTTPS origin"
-		}
-		if !s3_endpoint_authority_valid(config.endpoint[8:]) {
-			return "S3 endpoint must be an HTTPS origin"
+		if !strings.has_prefix(config.endpoint, "https://") ||
+		   len(config.endpoint) <= 8 ||
+		   !s3_endpoint_authority_valid(config.endpoint[8:]) {
+			return .Invalid_Endpoint
 		}
 	}
+	return .None
+}
 
+// The English form of s3_config_check, kept for callers that match these strings.
+// New code uses s3_config_check. This wrapper will be removed once those callers move.
+s3_config_error :: proc(config: S3_Config) -> string {
+	switch s3_config_check(config) {
+	case .None, .Not_Configured:
+		return ""
+	case .Bucket_Or_Region_Missing:
+		return "S3 requires AWS_S3_BUCKET and AWS_REGION"
+	case .Invalid_Bucket:
+		return "Invalid S3 bucket name"
+	case .Invalid_Region:
+		return "Invalid AWS region"
+	case .Invalid_Endpoint:
+		return "S3 endpoint must be an HTTPS origin"
+	}
 	return ""
 }
 
@@ -345,7 +368,7 @@ s3_object_request_at :: proc(
 		effect = .Not_Sent if result.error.write_effect == .Not_Sent else .Unknown
 	}
 	s3_observe(started, error == .None)
-	return {status = result.status, ok = error == .None, error = error, effect = effect}
+	return {status = result.status, error = error, effect = effect}
 }
 
 // Validates and signs one object request without sending it. digest is the hex
@@ -409,7 +432,7 @@ s3_object_sign :: proc(
 // The checks every signed S3 request makes before anything is built.
 @(private)
 s3_input_valid :: proc(config: S3_Config, credentials: AWS_Credentials, key: string) -> bool {
-	return aws_credentials_valid(credentials) && s3_config_error(config) == "" && config.bucket != "" && key != ""
+	return aws_credentials_valid(credentials) && s3_config_check(config) == .None && key != ""
 }
 
 // One signed request for a transport the caller owns; building it does no I/O. headers hold
@@ -767,30 +790,6 @@ s3_encode_write :: proc(builder: ^strings.Builder, text: string, keep_slashes :=
 }
 
 @(private)
-s3_sha256 :: proc(data: []byte) -> string {
-	digest: [32]byte
-	hash.hash(.SHA256, data, digest[:])
-
-	return string(hex.encode(digest[:], allocator = context.temp_allocator))
-}
-
-// Signs a canonical request given as a string, under the given scope. The secret
-// and the keys derived from it stay on the stack and are erased before returning,
-// so no copy outlives the caller's credentials. The signers stream their canonical
-// requests through sigv4_sign instead; this form remains for fixtures.
-@(private)
-s3_signature :: proc(
-	secret, region, stamp, scope, canonical: string,
-	service: string = "s3",
-) -> string {
-	digest, signature: [32]u8
-	hash.hash(.SHA256, transmute([]byte)canonical, digest[:])
-	sigv4_signature_from_digest(secret, region, service, stamp, []string{scope}, &digest, &signature)
-
-	return string(hex.encode(signature[:], allocator = context.temp_allocator))
-}
-
-@(private)
 s3_timestamp :: proc(now: time.Time) -> string {
 	buffer: [S3_TIMESTAMP_BYTES_MAX]u8
 	return strings.clone(s3_timestamp_write(buffer[:], now), context.temp_allocator)
@@ -823,9 +822,6 @@ S3_Error :: enum u8 {
 	Rejected, // nonretryable status, including redirects and other 4xx, or a server certificate or redirect the client refuses
 	Unavailable, // no answer, a timeout, 408/429/5xx: retry later
 }
-
-// The name s3_get has always used.
-S3_Get_Error :: S3_Error
 
 // The error for an HTTP status S3 answered with; 0 means no answer arrived.
 s3_status_error :: proc(status: int) -> S3_Error {
@@ -911,7 +907,7 @@ s3_get :: proc(
 	http_execute: HTTP_Execute = http_execute_default,
 ) -> (
 	[]u8,
-	S3_Get_Error,
+	S3_Error,
 ) {
 	if http_execute == nil ||
 	   !s3_input_valid(config, credentials, key) ||

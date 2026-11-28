@@ -104,7 +104,7 @@ object_read :: proc(
 ) -> Result {
 	result := result_start()
 	body: []u8
-	error: aws.S3_Get_Error
+	error: aws.S3_Error
 	capture := S3_Read_Observation {
 		execute = executors.get,
 		data    = context.user_ptr,
@@ -190,7 +190,7 @@ object_put :: proc(
 		outcome = aws.s3_put(config, credentials, key, transmute([]u8)expected, "text/plain", http_execute = executors.write)
 	}
 	effect := effect_of(outcome)
-	if !outcome.ok || outcome.status < 200 || outcome.status > 299 {
+	if outcome.error != .None || outcome.status < 200 || outcome.status > 299 {
 		return {
 			reason = .Put_Failed,
 			put_effect = effect,
@@ -232,7 +232,7 @@ object_delete :: proc(
 		outcome = aws.s3_delete(config, credentials, key, http_execute = executors.write)
 	}
 	effect := effect_of(outcome)
-	if !outcome.ok || outcome.status < 200 || outcome.status > 299 {
+	if outcome.error != .None || outcome.status < 200 || outcome.status > 299 {
 		return {
 			reason = .Delete_Failed,
 			delete_effect = effect,

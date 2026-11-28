@@ -18,6 +18,20 @@ SES_Error :: enum {
 	Rejected,
 	Invalid_Response,
 }
+
+// Longest mailbox ses_config_valid accepts.
+SES_ADDRESS_BYTES :: 254
+
+// Longest subject ses_send accepts.
+SES_SUBJECT_BYTES :: 200
+
+// Longest text body ses_send accepts.
+SES_TEXT_BYTES :: 8192
+
+// How long ses_send waits for an answer.
+SES_TIMEOUT_MS :: 15000
+#assert(SES_TIMEOUT_MS <= HTTP_TIMEOUT_MAX_MS)
+
 @(private)
 SES_Text :: struct {
 	Data, Charset: string,
@@ -51,7 +65,7 @@ ses_config_valid :: proc(config: SES_Config) -> bool {
 
 	for address in ([]string{config.sender, config.recipient}) {
 		if len(address) < 3 ||
-		   len(address) > 254 ||
+		   len(address) > SES_ADDRESS_BYTES ||
 		   !strings.contains(address, "@") ||
 		   strings.contains_any(address, "\r\n\x00 <>\t") {
 			return false
@@ -75,9 +89,9 @@ ses_send :: proc(
 		return .Invalid_Config
 	}
 	if subject == "" ||
-	   len(subject) > 200 ||
+	   len(subject) > SES_SUBJECT_BYTES ||
 	   len(text) == 0 ||
-	   len(text) > 8192 ||
+	   len(text) > SES_TEXT_BYTES ||
 	   strings.contains_any(subject, "\r\n\x00") {
 		return .Invalid_Message
 	}
@@ -97,7 +111,7 @@ ses_send :: proc(
 		return .Allocation_Failed
 	}
 	data, result := http_execute(
-		{method = "POST", url = fmt.tprintf("https://%s%s", host, path), body = payload, headers = headers, timeout_ms = 15000},
+		{method = "POST", url = fmt.tprintf("https://%s%s", host, path), body = payload, headers = headers, timeout_ms = SES_TIMEOUT_MS},
 	)
 	// A status means SES answered: only its absence makes a retry safe.
 	if result.status == 0 {

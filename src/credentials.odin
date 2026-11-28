@@ -173,7 +173,8 @@ CREDENTIAL_SECRET_MAX :: 256
 CREDENTIAL_TOKEN_MAX :: 8192
 @(private)
 CREDENTIAL_ROLE_MAX :: 128
-// Temp memory one resolution may use; zeroed in full and freed before the refresh returns.
+// Temp memory one resolution may use. Allocated in credential_cache_init, zeroed
+// after each refresh, and wiped and freed in credential_cache_destroy.
 @(private)
 CREDENTIAL_SCRATCH_BYTES :: 1 << 20
 // One resolution reads a profile and three metadata replies, and decodes a document.
@@ -200,6 +201,7 @@ Credential_Cache :: struct {
 	waiters:         int,
 	live_readers:    int,
 	closed:          bool,
+	scratch:         []byte,
 }
 
 // What one resolution needs. The cache keeps one; aws_credentials builds one per call.
@@ -233,6 +235,19 @@ credential_cache_init :: proc(
 	   cache.refresh_active {
 		return {kind = .Invalid_Argument}
 	}
+	if cache.scratch != nil &&
+	   (cache.allocator.procedure != allocator.procedure || cache.allocator.data != allocator.data) {
+		mem.zero_explicit(raw_data(cache.scratch), len(cache.scratch))
+		delete(cache.scratch, cache.allocator)
+		cache.scratch = nil
+	}
+	if cache.scratch == nil {
+		scratch, scratch_error := make([]byte, CREDENTIAL_SCRATCH_BYTES, allocator)
+		if scratch_error != nil {
+			return {kind = .Allocation_Failed}
+		}
+		cache.scratch = scratch
+	}
 	cache.execute = execute
 	cache.clock = clock
 	cache.clock_data = clock_data
@@ -265,8 +280,15 @@ credential_cache_destroy :: proc(cache: ^Credential_Cache) -> Credential_Error {
 	assert(snap == nil || snap.readers == 0, "no lease is live but the snapshot has readers")
 	cache.snapshot = nil
 	cache.closed = true
+	scratch := cache.scratch
+	cache.scratch = nil
+	allocator := cache.allocator
 	sync.mutex_unlock(&cache.mutex)
 	credential_snapshot_erase(cache, snap)
+	if scratch != nil {
+		mem.zero_explicit(raw_data(scratch), len(scratch))
+		delete(scratch, allocator)
+	}
 
 	return {}
 }
@@ -388,21 +410,18 @@ credential_refresh_run :: proc(cache: ^Credential_Cache) -> (target: u64) {
 	resolver := credential_resolver_of(cache)
 	sync.mutex_unlock(&cache.mutex)
 
-	scratch, scratch_error := make([]byte, CREDENTIAL_SCRATCH_BYTES, resolver.allocator)
+	assert(cache.refresh_active)
+	scratch := cache.scratch
+	assert(len(scratch) == CREDENTIAL_SCRATCH_BYTES)
 	snap: ^Credential_Snapshot
 	resolve_error: Credential_Error
-	if scratch_error != nil {
-		resolve_error = {kind = .Allocation_Failed}
-	} else {
-		arena: mem.Arena
-		mem.arena_init(&arena, scratch)
-		{
-			context.temp_allocator = mem.arena_allocator(&arena)
-			snap, resolve_error = credential_resolve(resolver)
-		}
-		mem.zero_explicit(raw_data(scratch), len(scratch))
-		delete(scratch, resolver.allocator)
+	arena: mem.Arena
+	mem.arena_init(&arena, scratch)
+	{
+		context.temp_allocator = mem.arena_allocator(&arena)
+		snap, resolve_error = credential_resolve(resolver)
 	}
+	mem.zero_explicit(raw_data(scratch), len(scratch))
 	now := cache.clock(cache.clock_data)
 
 	sync.mutex_lock(&cache.mutex)
@@ -1043,6 +1062,10 @@ credential_fetch_document :: proc(
 	)
 }
 
+// How long one ECS or EC2 metadata call waits.
+CREDENTIAL_METADATA_TIMEOUT_MS :: 1500
+#assert(CREDENTIAL_METADATA_TIMEOUT_MS <= HTTP_TIMEOUT_MAX_MS)
+
 @(private)
 credential_metadata_call :: proc(
 	execute: HTTP_Execute,
@@ -1057,7 +1080,7 @@ credential_metadata_call :: proc(
 	}
 
 	reply, result := execute(
-		{method = method, url = url, headers = headers, allow_http = true, timeout_ms = 1500},
+		{method = method, url = url, headers = headers, allow_http = true, timeout_ms = CREDENTIAL_METADATA_TIMEOUT_MS},
 	)
 
 	if !result.ok {

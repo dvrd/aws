@@ -732,7 +732,13 @@ credential_metadata_probe_is_explicit :: proc(t: ^testing.T) {
 	without_ec2: Credential_Cache
 	testing.expect_value(
 		t,
-		credential_cache_init(&without_ec2, credential_test_http, credential_test_clock, &clock, {.Environment, .Profile, .ECS}).kind,
+		credential_cache_init(
+			&without_ec2,
+			credential_test_http,
+			credential_test_clock,
+			&clock,
+			{.Environment, .Profile, .ECS},
+		).kind,
 		.None,
 	)
 	testing.expect(t, os.unset_env("AWS_EC2_METADATA_DISABLED"))
@@ -990,7 +996,11 @@ credential_scratch_holds_the_largest_resolution :: proc(t: ^testing.T) {
 		now = credential_test_instant("2024-01-01T00:00:00Z"),
 	}
 	cache: Credential_Cache
-	testing.expect_value(t, credential_cache_init(&cache, copying, credential_test_clock, &clock).kind, Credential_Error_Kind.None)
+	testing.expect_value(
+		t,
+		credential_cache_init(&cache, copying, credential_test_clock, &clock).kind,
+		Credential_Error_Kind.None,
+	)
 	defer credential_cache_destroy(&cache)
 
 	testing.expect_value(t, credential_refresh(&cache).kind, Credential_Error_Kind.None)
@@ -1446,7 +1456,11 @@ metadata_text_is_printable_before_it_reaches_a_url_or_header :: proc(t: ^testing
 		now = credential_test_instant("2024-01-01T00:00:00Z"),
 	}
 	cache: Credential_Cache
-	testing.expect_value(t, credential_cache_init(&cache, bad_token, credential_test_clock, &clock).kind, Credential_Error_Kind.None)
+	testing.expect_value(
+		t,
+		credential_cache_init(&cache, bad_token, credential_test_clock, &clock).kind,
+		Credential_Error_Kind.None,
+	)
 	defer credential_cache_destroy(&cache)
 	testing.expect_value(t, credential_refresh(&cache).kind, Credential_Error_Kind.Unavailable)
 	testing.expect_value(t, sync.atomic_load(&credential_test_bad_token_calls), 2)
@@ -1499,7 +1513,14 @@ profile_files_are_read_the_way_the_aws_cli_reads_them :: proc(t: ^testing.T) {
 		testing.expect(t, os.write_entire_file(path, text) == nil)
 		credentials, _, _, read_error := credential_profile_load(path, "default", true)
 		testing.expect_value(t, read_error.kind, Read_Error_Kind.None)
-		testing.expectf(t, credentials.access_key == "k1" && credentials.secret_key == "s1", "%q gave %q %q", text, credentials.access_key, credentials.secret_key)
+		testing.expectf(
+			t,
+			credentials.access_key == "k1" && credentials.secret_key == "s1",
+			"%q gave %q %q",
+			text,
+			credentials.access_key,
+			credentials.secret_key,
+		)
 	}
 	// Delimiters inside a value belong to the value.
 	testing.expect(t, os.write_entire_file(path, "[default]\naws_access_key_id = k1\naws_secret_access_key = s1==\naws_session_token = t=1:2\n") == nil)

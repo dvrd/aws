@@ -125,7 +125,8 @@ VET_PACKAGES :: "-vet-packages:aws,main"
 // A collection with aws from this checkout and the pinned dependencies.
 stage_collection :: proc(work: string) -> (shared: string, ok: bool) {
 	shared = fmt.aprintf("%s/shared", work)
-	if os.make_directory(shared) != nil || os.symlink(fmt.aprintf("%s/src", root_directory()), fmt.aprintf("%s/aws", shared)) != nil {
+	if os.make_directory(shared) != nil ||
+		os.symlink(fmt.aprintf("%s/src", root_directory()), fmt.aprintf("%s/aws", shared)) != nil {
 		return "", false
 	}
 	source, _ := os.get_absolute_path(shared_source(), context.allocator)

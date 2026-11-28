@@ -77,7 +77,11 @@ fuzz_text_checks_accept_only_what_they_promise :: proc(t: ^testing.T) {
 			fuzz_ok(t, wire_error.kind == .Invalid_Header, round, "a rejected header is invalid")
 		}
 
-		credentials := AWS_Credentials{fuzz_text(&fuzz, 12, "AKIA\t\x7f"), fuzz_text(&fuzz, 12, "secret\x01"), fuzz_text(&fuzz, 12, "token\r")}
+		credentials := AWS_Credentials{
+			fuzz_text(&fuzz, 12, "AKIA\t\x7f"),
+			fuzz_text(&fuzz, 12, "secret\x01"),
+			fuzz_text(&fuzz, 12, "token\r"),
+		}
 		if aws_credentials_valid(credentials) {
 			joined := strings.concatenate({credentials.access_key, credentials.secret_key, credentials.session_token})
 			for character in transmute([]u8)joined {

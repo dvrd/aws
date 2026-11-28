@@ -102,7 +102,12 @@ comparison_reports_only_the_differing_package :: proc(t: ^testing.T) {
 @(test)
 a_pin_installs_what_krs_selects_and_only_with_its_hash :: proc(t: ^testing.T) {
 	context.allocator = context.temp_allocator
-	tree := dep_test_tree(t, {{"src/a.odin", "package x\n"}, {"src/tests/t_test.odin", "package x"}, {"LICENSE", "terms"}, {"README.md", "readme"}})
+	tree := dep_test_tree(t, {
+		{"src/a.odin", "package x\n"},
+		{"src/tests/t_test.odin", "package x"},
+		{"LICENSE", "terms"},
+		{"README.md", "readme"},
+	})
 	defer os.remove_all(tree)
 	target := dep_test_tree(t, {})
 	defer os.remove_all(target)
@@ -137,7 +142,11 @@ the_collection_directory_follows_the_lock :: proc(t: ^testing.T) {
 
 // A repository with one commit, the lock that pins it, and the cache directory.
 dep_test_pinned :: proc(t: ^testing.T, hash_override := "") -> (root: string, cache: string) {
-	root = dep_test_tree(t, {{"upstream/src/a.odin", "package x\n"}, {"upstream/LICENSE", "terms"}, {"upstream/notes.md", "n"}})
+	root = dep_test_tree(t, {
+		{"upstream/src/a.odin", "package x\n"},
+		{"upstream/LICENSE", "terms"},
+		{"upstream/notes.md", "n"},
+	})
 	upstream := fmt.aprintf("%s/upstream", root)
 	identity := []string{"git", "-C", upstream, "-c", "user.name=t", "-c", "user.email=t@example.invalid"}
 	for arguments in ([][]string{{"init", "-q"}, {"add", "."}, {"commit", "-q", "-m", "one"}}) {
@@ -173,7 +182,19 @@ the_pinned_collection_is_fetched_once_and_then_reused :: proc(t: ^testing.T) {
 	}
 	testing.expect(t, os.is_file(fmt.aprintf("%s/x/a.odin", path)))
 	testing.expect(t, !os.exists(fmt.aprintf("%s/x/notes.md", path)))
-	testing.expect_value(t, len(deps_compare({{name = "x", hash = dep_test_digest({{"LICENSE", "terms"}, {"a.odin", "package x\n"}})}}, path)), 0)
+	testing.expect_value(
+		t,
+		len(deps_compare({
+			{
+				name = "x",
+				hash = dep_test_digest({
+					{"LICENSE", "terms"},
+					{"a.odin", "package x\n"},
+				}),
+			},
+		}, path)),
+		0,
+	)
 	// Without the upstream, only the cache can answer.
 	testing.expect(t, os.remove_all(fmt.aprintf("%s/upstream", root)) == nil)
 	again, reused := pinned_collection(project, cache)

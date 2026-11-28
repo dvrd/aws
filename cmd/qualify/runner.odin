@@ -212,7 +212,8 @@ is_bucket_character :: proc(character: u8) -> bool {
 }
 
 is_profile_character :: proc(character: u8) -> bool {
-	return is_lower(character) || is_digit(character) || character >= 'A' && character <= 'Z' || character == '_' || character == '-'
+	return is_lower(character) || is_digit(character) ||
+		character >= 'A' && character <= 'Z' || character == '_' || character == '-'
 }
 
 is_role_character :: proc(character: u8) -> bool {
@@ -317,7 +318,14 @@ scope_valid :: proc(scope: json.Object) -> Failure {
 }
 
 // The role a temporary environment must hold. bound is false for a plain profile.
-credential_policy :: proc(resource: json.Object, account: string) -> (policy: json.Object, bound: bool, failure: Failure) {
+credential_policy :: proc(
+	resource: json.Object,
+	account: string,
+) -> (
+	policy: json.Object,
+	bound: bool,
+	failure: Failure,
+) {
 	source := "profile"
 	source_is_text := true
 	if "credential_source" in resource {
@@ -510,7 +518,8 @@ instant_parse :: proc(text: string) -> (instant: time.Time, ok: bool) {
 		}
 		return value, len(text) > 0
 	}
-	if len(text) < 20 || len(text) > 64 || text[4] != '-' || text[7] != '-' || text[10] != 'T' || text[13] != ':' || text[16] != ':' {
+	if len(text) < 20 || len(text) > 64 || text[4] != '-' || text[7] != '-' ||
+		text[10] != 'T' || text[13] != ':' || text[16] != ':' {
 		return {}, false
 	}
 	year := number(text[0:4]) or_return
@@ -725,7 +734,14 @@ environment_wipe :: proc(environment: ^Environment) {
 
 // Default Credential_Loader: asks the AWS CLI for the credentials and checks the
 // account they belong to before anything native starts.
-credentials :: proc(runner: ^Runner, scope: json.Object, deadline: time.Duration) -> (environment: Environment, failure: Failure) {
+credentials :: proc(
+	runner: ^Runner,
+	scope: json.Object,
+	deadline: time.Duration,
+) -> (
+	environment: Environment,
+	failure: Failure,
+) {
 	executable := runner.arguments.aws_cli
 	if executable == "" {
 		executable = executable_find(runner, "aws")
@@ -1058,25 +1074,40 @@ run :: proc(runner: ^Runner) -> (result: json.Object, failure: Failure) {
 		return receipt(arguments.state_dir, state, "READ_ONLY_RECONCILIATION")
 	}
 	if arguments.command == "run" {
-		if stopped_with, stopped := action(runner, &state, "read", "READ_INTENT", "READ_CHECKED", environment, deadline) or_return; stopped {
+		if stopped_with, stopped := action(
+			runner, &state, "read", "READ_INTENT", "READ_CHECKED", environment, deadline,
+		) or_return; stopped {
 			return stopped_with, .None
 		}
 		if !is_true(scope, "allow_write") {
 			save(runner, &state, "READ_ONLY_CHECKED") or_return
 			return receipt(arguments.state_dir, state)
 		}
-		if stopped_with, stopped := action(runner, &state, "put", "PUT_INTENT", "PUT_VERIFIED", environment, deadline) or_return; stopped {
+		if stopped_with, stopped := action(
+			runner, &state, "put", "PUT_INTENT", "PUT_VERIFIED", environment, deadline,
+		) or_return; stopped {
 			return stopped_with, .None
 		}
 	}
 	if arguments.command != "send" {
 		final := "S3_COMPLETE" if allow_ses else "COMPLETE"
-		if stopped_with, stopped := action(runner, &state, "delete", "DELETE_INTENT", final, environment, deadline, qualifies_s3 = true) or_return; stopped {
+		if stopped_with, stopped := action(
+			runner,
+			&state,
+			"delete",
+			"DELETE_INTENT",
+			final,
+			environment,
+			deadline,
+			qualifies_s3 = true,
+		) or_return; stopped {
 			return stopped_with, .None
 		}
 	}
 	if allow_ses && arguments.command != "cleanup" {
-		if stopped_with, stopped := action(runner, &state, "ses", "SES_INTENT", "COMPLETE", environment, deadline) or_return; stopped {
+		if stopped_with, stopped := action(
+			runner, &state, "ses", "SES_INTENT", "COMPLETE", environment, deadline,
+		) or_return; stopped {
 			return stopped_with, .None
 		}
 	}

@@ -22,7 +22,12 @@ every_credential_fixture_is_handled_by_the_fixture_program :: proc(t: ^testing.T
 	for fixture in CREDENTIAL_FIXTURES {
 		testing.expectf(t, fixture not_in seen, "%s is listed twice", fixture)
 		seen[fixture] = true
-		testing.expectf(t, strings.contains(source, fmt.aprintf("%q", fixture)), "the fixture program has no mode %s", fixture)
+		testing.expectf(
+			t,
+			strings.contains(source, fmt.aprintf("%q", fixture)),
+			"the fixture program has no mode %s",
+			fixture,
+		)
 	}
 	testing.expect(t, os.is_directory(CREDENTIALS_FIXTURE))
 }

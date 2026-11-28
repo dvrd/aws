@@ -83,7 +83,13 @@ state_directory_lock_is_exclusive_and_private :: proc(t: ^testing.T) {
 	lock_release(again)
 
 	open_directory := strings.concatenate({test.root, "/open"})
-	testing.expect(t, posix.mkdir(strings.clone_to_cstring(open_directory), {.IRUSR, .IWUSR, .IXUSR, .IRGRP, .IXGRP}) == .OK)
+	testing.expect(
+		t,
+		posix.mkdir(
+			strings.clone_to_cstring(open_directory),
+			{.IRUSR, .IWUSR, .IXUSR, .IRGRP, .IXGRP},
+		) == .OK,
+	)
 	_, shared := lock_acquire(open_directory)
 	testing.expect_value(t, shared, Failure.Private_Directory_Required)
 }

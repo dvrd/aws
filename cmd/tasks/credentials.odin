@@ -69,7 +69,10 @@ credentials_command :: proc(arguments: []string) -> int {
 	files := []struct {
 		name, text: string,
 	} {
-		{"profile", "[default]\naws_access_key_id=fixture-key\naws_secret_access_key=fixture-secret\naws_session_token=fixture-session\n"},
+		{
+			"profile",
+			"[default]\naws_access_key_id=fixture-key\naws_secret_access_key=fixture-secret\naws_session_token=fixture-session\n",
+		},
 		{"partial-profile", "[default]\naws_access_key_id=fixture-key\n"},
 		{"token-only-profile", "[default]\naws_session_token=fixture-session\n"},
 	}
@@ -101,7 +104,12 @@ credentials_command :: proc(arguments: []string) -> int {
 		// A later assignment of the same name wins in the fixture's environment.
 		switch mode {
 		case "environment":
-			append(&environment, "AWS_ACCESS_KEY_ID=fixture-key", "AWS_SECRET_ACCESS_KEY=fixture-secret", "AWS_SESSION_TOKEN=fixture-session")
+			append(
+				&environment,
+				"AWS_ACCESS_KEY_ID=fixture-key",
+				"AWS_SECRET_ACCESS_KEY=fixture-secret",
+				"AWS_SESSION_TOKEN=fixture-session",
+			)
 		case "partial-env":
 			append(&environment, "AWS_ACCESS_KEY_ID=fixture-key")
 		case "profile", "partial-profile", "token-only-profile", "oversize":

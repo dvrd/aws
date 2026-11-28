@@ -176,7 +176,10 @@ production_observer_uses_native_default_guards_and_refuses_second_execution :: p
 	body, result := observed_get(request)
 	testing.expect(t, body == nil && result.status == 0 && result.error.kind == .Invalid_Config)
 	direct, direct_result := aws.http_execute_default(request)
-	testing.expect(t, direct == nil && direct_result.status == result.status && direct_result.error.kind == result.error.kind)
+	testing.expect(
+		t,
+		direct == nil && direct_result.status == result.status && direct_result.error.kind == result.error.kind,
+	)
 	testing.expect(t, capture.calls == 1 && capture.status == 0 && capture.code == .None)
 	_, repeated := observed_get(request)
 	testing.expect(t, repeated.error.kind == .Invalid_Config && capture.calls == 1)

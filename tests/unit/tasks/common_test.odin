@@ -47,7 +47,13 @@ the_sanitizer_clang_is_explicit_then_versioned_then_system :: proc(t: ^testing.T
 		{"", "22", "22", missing, "", true, ""},
 		{"", "22", "21", missing, "", false, "need clang 22: install llvm@22 or set ODIN_CLANG_PATH"},
 	}) {
-		path, ok, message := sanitizer_clang_choose(example.explicit, example.backend, example.system, example.candidates, exists)
+		path, ok, message := sanitizer_clang_choose(
+			example.explicit,
+			example.backend,
+			example.system,
+			example.candidates,
+			exists,
+		)
 		testing.expect_value(t, path, example.path)
 		testing.expect_value(t, ok, example.ok)
 		testing.expect_value(t, message, example.message)
@@ -97,7 +103,14 @@ children_stopped_at_the_deadline_never_finish :: proc(t: ^testing.T) {
 	testing.expect(t, created)
 	defer os.remove_all(work)
 	for i in 0 ..< 10 {
-		testing.expect_value(t, run({"/bin/sh", "-c", fmt.aprintf("sleep 1; touch %s/finished-%d", work, i)}, timeout = time.Millisecond), 124)
+		testing.expect_value(
+			t,
+			run(
+				{"/bin/sh", "-c", fmt.aprintf("sleep 1; touch %s/finished-%d", work, i)},
+				timeout = time.Millisecond,
+			),
+			124,
+		)
 	}
 	time.sleep(1500 * time.Millisecond)
 	for i in 0 ..< 10 {

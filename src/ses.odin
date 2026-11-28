@@ -118,10 +118,11 @@ ses_send :: proc(
 	return .None
 }
 
-// The signed header lines of one SES send, in the order they are sent:
+// The signed headers of one SES send, in the order they are sent:
 // Content-Type, x-amz-date, an optional x-amz-security-token and Authorization.
-// The lines share one buffer in context.temp_allocator; nil when it cannot be had.
-ses_headers :: proc(region: string, credentials: AWS_Credentials, host, stamp: string, payload: []u8) -> []string {
+// Values other than the constant Content-Type share one buffer in
+// context.temp_allocator; nil when it cannot be had.
+ses_headers :: proc(region: string, credentials: AWS_Credentials, host, stamp: string, payload: []u8) -> []HTTP_Header {
 	token := credentials.session_token
 	digest: [32]u8
 	hash.hash(.SHA256, payload, digest[:])
@@ -154,38 +155,39 @@ ses_headers :: proc(region: string, credentials: AWS_Credentials, host, stamp: s
 		&signature,
 	)
 
-	size := len("x-amz-date: ") + len(stamp) + sigv4_authorization_size(credentials.access_key, region, "ses", signed)
+	size := len(stamp) + sigv4_authorization_size(credentials.access_key, region, "ses", signed)
 	if token != "" {
-		size += len("x-amz-security-token: ") + len(token)
+		size += len(token)
 	}
 	builder, builder_error := strings.builder_make_len_cap(0, size, context.temp_allocator)
 	if builder_error != nil {
 		return nil
 	}
-	headers, headers_error := make([]string, count, context.temp_allocator)
+	headers, headers_error := make([]HTTP_Header, count, context.temp_allocator)
 	if headers_error != nil {
 		return nil
 	}
-	// Lines are cut from the buffer once it is complete, so growth cannot move them.
-	ends: [4]int
-	strings.write_string(&builder, "x-amz-date: ")
+	// Values are cut from the buffer once it is complete, so growth cannot move them.
 	strings.write_string(&builder, stamp)
-	ends[1] = strings.builder_len(builder)
+	date_end := strings.builder_len(builder)
+	token_end := date_end
 	if token != "" {
-		strings.write_string(&builder, "x-amz-security-token: ")
 		strings.write_string(&builder, token)
-		ends[2] = strings.builder_len(builder)
+		token_end = strings.builder_len(builder)
 	}
 	sigv4_authorization_write(&builder, credentials.access_key, stamp, region, "ses", signed, &signature)
-	ends[count - 1] = strings.builder_len(builder)
-	// Growth would have moved the buffer; the lines below are cut from it.
+	// Growth would have moved the buffer; the values below are cut from it.
 	assert(strings.builder_len(builder) <= size, "ses_headers wrote more than it reserved")
 
 	text := strings.to_string(builder)
-	headers[0] = "Content-Type: application/json"
-	for i in 1 ..< count {
-		headers[i] = text[ends[i - 1] if i > 1 else 0:ends[i]]
+	headers[0] = {name = "Content-Type", value = "application/json"}
+	headers[1] = {name = "x-amz-date", value = text[:date_end]}
+	next := 2
+	if token != "" {
+		headers[2] = {name = "x-amz-security-token", value = text[date_end:token_end]}
+		next = 3
 	}
+	headers[next] = {name = "Authorization", value = text[token_end:]}
 
 	return headers
 }

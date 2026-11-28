@@ -123,7 +123,7 @@ observed_error_code :: proc(body: []u8) -> S3_Observed_Code {
 // Observation precedes the public SDK's error-body disposal; no body is retained.
 observed_get :: proc(
 	url: string,
-	headers: []string,
+	headers: []aws.HTTP_Header,
 	timeout_ms: i64,
 	bytes_max: int,
 	allocator: mem.Allocator,

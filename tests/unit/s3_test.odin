@@ -115,22 +115,25 @@ s3_exact_http :: proc(request: HTTP_Request) -> ([]u8, HTTP_Result) {
 		"239f59ed55e737c77147cf55ad0c1b030b6d7ee748a7426952f9b852d5a935e5" if \
 			request.method == "PUT" else \
 			"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
-	expected := []string{fmt.tprintf("x-amz-content-sha256: %s", digest), "x-amz-date: 20130524T000000Z", "Expect:"}
-	testing.expect(s.t, len(request.headers) == 6 if request.method == "PUT" else len(request.headers) == 5)
-	for field, i in expected {
-		testing.expect_value(s.t, request.headers[i], field)
-	}
-	offset := 3
+	testing.expect(s.t, len(request.headers) == 5 if request.method == "PUT" else len(request.headers) == 4)
+	testing.expect_value(s.t, request.headers[0].name, "x-amz-content-sha256")
+	testing.expect_value(s.t, request.headers[0].value, digest)
+	testing.expect_value(s.t, request.headers[1].name, "x-amz-date")
+	testing.expect_value(s.t, request.headers[1].value, "20130524T000000Z")
+	offset := 2
 	if request.method == "PUT" {
-		testing.expect_value(s.t, request.headers[offset], "Content-Type: text/plain")
+		testing.expect_value(s.t, request.headers[offset].name, "Content-Type")
+		testing.expect_value(s.t, request.headers[offset].value, "text/plain")
 		offset += 1
 	}
-	testing.expect_value(s.t, request.headers[offset], "x-amz-security-token: fixture/token+value")
+	testing.expect_value(s.t, request.headers[offset].name, "x-amz-security-token")
+	testing.expect_value(s.t, request.headers[offset].value, "fixture/token+value")
+	testing.expect_value(s.t, request.headers[offset + 1].name, "Authorization")
 	testing.expect_value(
 		s.t,
-		request.headers[offset + 1],
+		request.headers[offset + 1].value,
 		fmt.tprintf(
-			"Authorization: AWS4-HMAC-SHA256 Credential=AKIAIOSFODNN7EXAMPLE/20130524/us-east-1/s3/aws4_request, SignedHeaders=host;x-amz-content-sha256;x-amz-date;x-amz-security-token, Signature=%s",
+			"AWS4-HMAC-SHA256 Credential=AKIAIOSFODNN7EXAMPLE/20130524/us-east-1/s3/aws4_request, SignedHeaders=host;x-amz-content-sha256;x-amz-date;x-amz-security-token, Signature=%s",
 			s.signature,
 		),
 	)
@@ -304,7 +307,7 @@ s3_request_builders_sign_without_sending :: proc(t: ^testing.T) {
 		"Signature=ad440d603284fb2ae964daaf457d3c38fd30cb6fb9730fcd1476a9e3434530b2",
 	)
 	for header in remove.headers {
-		testing.expect(t, header.value != "", "the empty Expect line is not a request header")
+		testing.expect(t, header.value != "", "a sent header has a value")
 	}
 }
 
@@ -385,14 +388,14 @@ S3_Sent :: struct {
 
 s3_sent: S3_Sent
 
-s3_sent_record :: proc(method, url: string, headers: []string) {
+s3_sent_record :: proc(method, url: string, headers: []HTTP_Header) {
 	s3_sent = {
 		method = method,
 		url    = strings.clone(url),
 	}
-	for line in headers {
-		if strings.has_prefix(line, "Authorization: ") {
-			s3_sent.authorization = strings.clone(line[len("Authorization: "):])
+	for header in headers {
+		if header.name == "Authorization" {
+			s3_sent.authorization = strings.clone(header.value)
 		}
 	}
 }
@@ -402,7 +405,7 @@ s3_sent_http :: proc(request: HTTP_Request) -> ([]u8, HTTP_Result) {
 	return nil, {status = 200, ok = true}
 }
 
-s3_sent_get :: proc(url: string, headers: []string, timeout_ms: i64, bytes_max: int, allocator: mem.Allocator) -> ([]u8, int, S3_Get_Error) {
+s3_sent_get :: proc(url: string, headers: []HTTP_Header, timeout_ms: i64, bytes_max: int, allocator: mem.Allocator) -> ([]u8, int, S3_Get_Error) {
 	s3_sent_record("GET", url, headers)
 	return nil, 200, .None
 }
@@ -545,7 +548,7 @@ s3_get_fixture: ^S3_Get_Fixture
 @(private)
 s3_get_fixture_execute :: proc(
 	url: string,
-	headers: []string,
+	headers: []HTTP_Header,
 	timeout_ms: i64,
 	bytes_max: int,
 	allocator: mem.Allocator,
@@ -559,20 +562,23 @@ s3_get_fixture_execute :: proc(
 	testing.expect_value(s.t, url, "https://examplebucket.s3.us-east-1.amazonaws.com/a%20b/c%2Bd")
 	testing.expect_value(s.t, timeout_ms, i64(S3_GET_TIMEOUT_MS))
 	testing.expect_value(s.t, bytes_max, s.limit)
-	testing.expect_value(s.t, len(headers), 5)
+	testing.expect_value(s.t, len(headers), 4)
 	expected :=
-		"Authorization: AWS4-HMAC-SHA256 Credential=AKIAIOSFODNN7EXAMPLE/" +
+		"AWS4-HMAC-SHA256 Credential=AKIAIOSFODNN7EXAMPLE/" +
 		"20130524/us-east-1/s3/aws4_request, SignedHeaders=" +
 		"host;x-amz-content-sha256;x-amz-date;x-amz-security-token, Signature=" +
 		"a8460ec9b92745c9bc1fc7d2ef7a9e8cc186c3ab4079a824db9cdb6183315512"
 	for field in headers {
-		if field == expected {
+		if field.name == "Authorization" && field.value == expected {
 			s.signed = true
 		}
 	}
-	testing.expect(s.t, strings.has_prefix(headers[0], "x-amz-content-sha256: e3b0c442"))
-	testing.expect_value(s.t, headers[1], "x-amz-date: 20130524T000000Z")
-	testing.expect_value(s.t, headers[3], "x-amz-security-token: fixture/token+value")
+	testing.expect_value(s.t, headers[0].name, "x-amz-content-sha256")
+	testing.expect(s.t, strings.has_prefix(headers[0].value, "e3b0c442"))
+	testing.expect_value(s.t, headers[1].name, "x-amz-date")
+	testing.expect_value(s.t, headers[1].value, "20130524T000000Z")
+	testing.expect_value(s.t, headers[2].name, "x-amz-security-token")
+	testing.expect_value(s.t, headers[2].value, "fixture/token+value")
 	data := make([]u8, s.body_size, allocator)
 	for &b in data {
 		b = 42
@@ -745,12 +751,12 @@ s3_get_native_rejects_invalid_public_bounds_and_header_injection :: proc(t: ^tes
 		testing.expect(t, body == nil && status == 0 && e == .Invalid_Input)
 	}
 
-	for header in ([]string{"missing colon", ": empty-name", "x: value\r\nInjected: yes", "x: value\x00"}) {
+	for header in ([]HTTP_Header{{name = "", value = "empty-name"}, {name = "x", value = "value\r\nInjected: yes"}, {name = "x", value = "value\x00"}}) {
 		body, status, e := s3_get_native("invalid-url", {header}, 1000, 8, context.allocator)
 		testing.expect(t, body == nil && status == 0 && e == .Invalid_Input)
 	}
 
-	headers: [S3_GET_HEADERS_MAX + 1]string
+	headers: [S3_GET_HEADERS_MAX + 1]HTTP_Header
 	body, status, e := s3_get_native("invalid-url", headers[:], 1000, 8, context.allocator)
 	testing.expect(t, body == nil && status == 0 && e == .Invalid_Input)
 	fmt.println("S3 GET failure bodies released by the caller allocator; native input rejected before I/O")
@@ -1023,8 +1029,8 @@ s3_validation_http :: proc(request: HTTP_Request) -> ([]u8, HTTP_Result) {
 	s3_validation_count.calls += 1
 	s3_validation_count.upload_size = request.upload_size
 	for header in request.headers {
-		if strings.has_prefix(header, "x-amz-content-sha256: ") {
-			s3_validation_count.digest = strings.clone(header[len("x-amz-content-sha256: "):], context.temp_allocator)
+		if header.name == "x-amz-content-sha256" {
+			s3_validation_count.digest = strings.clone(header.value, context.temp_allocator)
 		}
 	}
 	return nil, {status = 200, ok = true, transport_ok = true}

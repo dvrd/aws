@@ -24,7 +24,7 @@ Fixture :: struct {
 
 fixture_get :: proc(
 	url: string,
-	headers: []string,
+	headers: []aws.HTTP_Header,
 	timeout_ms: i64,
 	bytes_max: int,
 	allocator: mem.Allocator,
@@ -39,7 +39,7 @@ fixture_get :: proc(
 		fixture.t,
 		strings.has_prefix(url, "https://webtools-qualification-fixture.s3.us-east-1.amazonaws.com/qualification/"),
 	)
-	testing.expect(fixture.t, len(headers) >= 4 && timeout_ms == aws.S3_GET_TIMEOUT_MS)
+	testing.expect(fixture.t, len(headers) >= 3 && timeout_ms == aws.S3_GET_TIMEOUT_MS)
 	testing.expect_value(fixture.t, bytes_max, 1024)
 	if fixture.put_readback_failure && fixture.puts > 0 || fixture.delete_readback_failure && fixture.deletes > 0 {
 		return nil, 0, .Unavailable
@@ -67,7 +67,7 @@ fixture_write :: proc(request: aws.HTTP_Request) -> ([]u8, aws.HTTP_Result) {
 	testing.expect(fixture.t, request.upload_file == nil && request.upload_size == 0)
 	signed := false
 	for header in request.headers {
-		if strings.has_prefix(header, "Authorization: AWS4-HMAC-SHA256 ") {
+		if header.name == "Authorization" && strings.has_prefix(header.value, "AWS4-HMAC-SHA256 ") {
 			signed = true
 		}
 	}

@@ -79,15 +79,16 @@ sigv4_scope_size :: proc(region, service: string) -> int {
 	return 8 + 1 + len(region) + 1 + len(service) + len("/aws4_request")
 }
 
-// Writes "Authorization: AWS4-HMAC-SHA256 Credential=<access key>/<scope>,
-// SignedHeaders=<signed>, Signature=<signature>" into builder.
+// Writes "AWS4-HMAC-SHA256 Credential=<access key>/<scope>,
+// SignedHeaders=<signed>, Signature=<signature>" into builder. The caller
+// supplies the name Authorization.
 @(private)
 sigv4_authorization_write :: proc(
 	builder: ^strings.Builder,
 	access_key, stamp, region, service, signed: string,
 	signature: ^[64]u8,
 ) {
-	strings.write_string(builder, "Authorization: AWS4-HMAC-SHA256 Credential=")
+	strings.write_string(builder, "AWS4-HMAC-SHA256 Credential=")
 	strings.write_string(builder, access_key)
 	strings.write_byte(builder, '/')
 	sigv4_scope_write(builder, stamp, region, service)
@@ -100,7 +101,7 @@ sigv4_authorization_write :: proc(
 // The bytes sigv4_authorization_write takes.
 @(private)
 sigv4_authorization_size :: proc(access_key, region, service, signed: string) -> int {
-	size := len("Authorization: AWS4-HMAC-SHA256 Credential=") + len(access_key) + 1
+	size := len("AWS4-HMAC-SHA256 Credential=") + len(access_key) + 1
 	size += sigv4_scope_size(region, service) + len(", SignedHeaders=") + len(signed)
 	return size + len(", Signature=") + 64
 }

@@ -362,7 +362,7 @@ s3_object_sign :: proc(
 	digest: string = "",
 ) -> (
 	url: string,
-	headers: []string,
+	headers: []HTTP_Header,
 	ok: bool,
 ) {
 	if !s3_input_valid(config, credentials, key) || strings.contains_any(content_type, "\r\n\x00") {
@@ -382,7 +382,7 @@ s3_object_sign :: proc(
 	stamp_buffer: [S3_TIMESTAMP_BYTES_MAX]u8
 	stamp := s3_timestamp_write(stamp_buffer[:], now)
 
-	// The url and every header line share one buffer.
+	// The url and every header value share one buffer.
 	size := s3_location_size(config, key) + s3_object_headers_size(config, credentials, payload_digest, stamp, content_type)
 	builder, builder_error := strings.builder_make_len_cap(0, size, context.temp_allocator)
 	if builder_error != nil {
@@ -402,7 +402,7 @@ s3_object_sign :: proc(
 		stamp,
 		content_type,
 	) or_return
-	// Growth would have moved the buffer under host, path and the header lines.
+	// Growth would have moved the buffer under host, path and the header values.
 	assert(strings.builder_len(builder) <= size, "s3_object_sign wrote more than it reserved")
 	return strings.to_string(builder)[:path_end], headers, true
 }
@@ -517,7 +517,7 @@ s3_request :: proc(
 	request: S3_Request,
 	ok: bool,
 ) {
-	url, lines := s3_object_sign(
+	url, headers := s3_object_sign(
 		config,
 		credentials,
 		method,
@@ -526,44 +526,15 @@ s3_request :: proc(
 		content_type,
 		now,
 	) or_return
-	fields, allocation_error := make([]S3_Header, len(lines), context.temp_allocator)
-	if allocation_error != nil {
-		return
-	}
-	count := s3_header_fields(lines, fields) or_return
-	return {method = method, url = url, headers = fields[:count], body = body}, true
+	return {method = method, url = url, headers = headers, body = body}, true
 }
 
-// Splits "Name: value" lines into fields. A line with an empty value is dropped:
-// "Expect:" only switches off a default of the buffered client.
-@(private)
-s3_header_fields :: proc(lines: []string, fields: []S3_Header) -> (count: int, ok: bool) {
-	for line in lines {
-		colon := strings.index_byte(line, ':')
-		if colon < 1 || strings.contains_any(line, "\r\n\x00") {
-			return 0, false
-		}
-		value := strings.trim_space(line[colon + 1:])
-		if value == "" {
-			continue
-		}
-		if count == len(fields) {
-			return 0, false
-		}
-		fields[count] = {
-			name  = line[:colon],
-			value = value,
-		}
-		count += 1
-	}
-	return count, true
-}
-
-// The signed header lines of one object request, in the order they are sent:
-// x-amz-content-sha256, x-amz-date, Expect, an optional Content-Type, an optional
+// The signed headers of one object request, in the order they are sent:
+// x-amz-content-sha256, x-amz-date, an optional Content-Type, an optional
 // x-amz-security-token and Authorization. Content-Type is sent but not signed.
-// The line text is written into builder after the request is signed, so host and
-// path may point into builder; the lines are cut from it once it is complete.
+// Names are constants. Values are written into builder after the request is
+// signed, so host and path may point into builder; the values are cut from it
+// once it is complete.
 @(private)
 s3_object_headers :: proc(
 	builder: ^strings.Builder,
@@ -571,7 +542,7 @@ s3_object_headers :: proc(
 	credentials: AWS_Credentials,
 	method, host, path, digest, stamp, content_type: string,
 ) -> (
-	headers: []string,
+	headers: []HTTP_Header,
 	ok: bool,
 ) {
 	token := credentials.session_token
@@ -602,40 +573,41 @@ s3_object_headers :: proc(
 		&signature,
 	)
 
-	count := 4 + int(content_type != "") + int(token != "")
-	lines, allocation_error := make([]string, count, context.temp_allocator)
+	count := 3 + int(content_type != "") + int(token != "")
+	allocated, allocation_error := make([]HTTP_Header, count, context.temp_allocator)
 	if allocation_error != nil {
 		return
 	}
-	// starts[i] and ends[i] bound line i in builder; Expect has no text there.
-	starts, ends: [6]int
+	headers = allocated
+	// starts[i] and ends[i] bound value i in builder. Names stay constants.
+	names: [5]string
+	starts, ends: [5]int
 	line := 0
-	write_line :: proc(builder: ^strings.Builder, starts, ends: ^[6]int, line: ^int, name, value: string) {
+	write_value :: proc(builder: ^strings.Builder, names: ^[5]string, starts, ends: ^[5]int, line: ^int, name, value: string) {
+		names[line^] = name
 		starts[line^] = strings.builder_len(builder^)
-		strings.write_string(builder, name)
 		strings.write_string(builder, value)
 		ends[line^] = strings.builder_len(builder^)
 		line^ += 1
 	}
-	write_line(builder, &starts, &ends, &line, "x-amz-content-sha256: ", digest)
-	write_line(builder, &starts, &ends, &line, "x-amz-date: ", stamp)
-	expect := line
-	line += 1
+	write_value(builder, &names, &starts, &ends, &line, "x-amz-content-sha256", digest)
+	write_value(builder, &names, &starts, &ends, &line, "x-amz-date", stamp)
 	if content_type != "" {
-		write_line(builder, &starts, &ends, &line, "Content-Type: ", content_type)
+		write_value(builder, &names, &starts, &ends, &line, "Content-Type", content_type)
 	}
 	if token != "" {
-		write_line(builder, &starts, &ends, &line, "x-amz-security-token: ", token)
+		write_value(builder, &names, &starts, &ends, &line, "x-amz-security-token", token)
 	}
+	names[line] = "Authorization"
 	starts[line] = strings.builder_len(builder^)
 	sigv4_authorization_write(builder, credentials.access_key, stamp, config.region, "s3", signed, &signature)
 	ends[line] = strings.builder_len(builder^)
 
 	text := strings.to_string(builder^)
 	for i in 0 ..< count {
-		lines[i] = "Expect:" if i == expect else text[starts[i]:ends[i]]
+		headers[i] = {name = names[i], value = text[starts[i]:ends[i]]}
 	}
-	return lines, true
+	return headers, true
 }
 
 // The bytes s3_object_headers writes into its builder, at most.
@@ -645,9 +617,7 @@ s3_object_headers_size :: proc(
 	credentials: AWS_Credentials,
 	digest, stamp, content_type: string,
 ) -> int {
-	size := len("x-amz-content-sha256: ") + len(digest) + len("x-amz-date: ") + len(stamp)
-	size += len("Content-Type: ") + len(content_type)
-	size += len("x-amz-security-token: ") + len(credentials.session_token)
+	size := len(digest) + len(stamp) + len(content_type) + len(credentials.session_token)
 	signed := "host;x-amz-content-sha256;x-amz-date;x-amz-security-token"
 	return size + sigv4_authorization_size(credentials.access_key, config.region, "s3", signed)
 }
@@ -941,7 +911,7 @@ s3_transport_error :: proc(failure: surf.HTTP_Error) -> S3_Error {
 // error status with an oversized body comes back with Too_Large, and s3_get classifies it.
 S3_Get_Execute :: proc(
 	url: string,
-	headers: []string,
+	headers: []HTTP_Header,
 	timeout_ms: i64,
 	bytes_max: int,
 	allocator: mem.Allocator,
@@ -1010,7 +980,7 @@ s3_get :: proc(
 // combination instead of ignoring the CA.
 s3_get_native :: proc(
 	url: string,
-	headers: []string,
+	headers: []HTTP_Header,
 	timeout_ms: i64,
 	bytes_max: int,
 	allocator: mem.Allocator,
@@ -1026,14 +996,18 @@ s3_get_native :: proc(
 	   len(headers) > S3_GET_HEADERS_MAX {
 		return nil, 0, .Invalid_Input
 	}
-	fields: [S3_GET_HEADERS_MAX]S3_Header
-	count, fields_ok := s3_header_fields(headers, fields[:])
-	if !fields_ok {
-		return nil, 0, .Invalid_Input
+	wire: [S3_GET_HEADERS_MAX]surf.Header
+	for header, i in headers {
+		if header.name == "" ||
+		   strings.contains_any(header.name, "\r\n\x00") ||
+		   strings.contains_any(header.value, "\r\n\x00") {
+			return nil, 0, .Invalid_Input
+		}
+		wire[i] = {name = header.name, value = header.value}
 	}
 	config := s3_get_native_config(timeout_ms, bytes_max)
 	response, http_error := surf.execute(
-		{method = .GET, url = url, headers = fields[:count]},
+		{method = .GET, url = url, headers = wire[:len(headers)]},
 		config,
 		allocator,
 	)
@@ -1070,5 +1044,5 @@ s3_get_body_take :: proc(response: ^surf.Response, allocator: mem.Allocator) -> 
 	return copied, true
 }
 
-// Surf's request header type, named through its API so aws needs no http import.
-S3_Header :: type_of(surf.Response{}.headers[0])
+// A request header. The same name and value HTTP_Header carries.
+S3_Header :: HTTP_Header

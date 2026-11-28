@@ -41,11 +41,11 @@ aws_test_http :: proc(request: HTTP_Request) -> ([]u8, HTTP_Result) {
 	}
 	auth, date := false, false
 	for header in request.headers {
-		if strings.has_prefix(header, "Authorization: AWS4-HMAC-SHA256 Credential=fixture-key/") {
+		if header.name == "Authorization" && strings.has_prefix(header.value, "AWS4-HMAC-SHA256 Credential=fixture-key/") {
 			auth = true
 		}
 
-		if strings.has_prefix(header, "x-amz-date: ") {
+		if header.name == "x-amz-date" && header.value != "" {
 			date = true
 		}
 	}

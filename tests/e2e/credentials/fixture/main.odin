@@ -18,18 +18,18 @@ metadata :: proc(request: aws.HTTP_Request) -> ([]u8, aws.HTTP_Result) {
 		switch step {
 		case 0:
 			assert(request.method == "PUT" && request.url == "http://169.254.169.254/latest/api/token")
-			assert(len(request.headers) == 1 && request.headers[0] == "X-aws-ec2-metadata-token-ttl-seconds: 60")
+			assert(len(request.headers) == 1 && request.headers[0].name == "X-aws-ec2-metadata-token-ttl-seconds" && request.headers[0].value == "60")
 			return transmute([]u8)string("fixture-token"), {status = 200, ok = true, transport_ok = true}
 		case 1:
 			assert(request.method == "GET" && request.url == "http://169.254.169.254/latest/meta-data/iam/security-credentials/")
-			assert(len(request.headers) == 1 && request.headers[0] == "X-aws-ec2-metadata-token: fixture-token")
+			assert(len(request.headers) == 1 && request.headers[0].name == "X-aws-ec2-metadata-token" && request.headers[0].value == "fixture-token")
 			return transmute([]u8)string("fixture-role\n"), {status = 200, ok = true, transport_ok = true}
 		case 2:
 			assert(
 				request.method == "GET" &&
 				request.url == "http://169.254.169.254/latest/meta-data/iam/security-credentials/fixture-role",
 			)
-			assert(len(request.headers) == 1 && request.headers[0] == "X-aws-ec2-metadata-token: fixture-token")
+			assert(len(request.headers) == 1 && request.headers[0].name == "X-aws-ec2-metadata-token" && request.headers[0].value == "fixture-token")
 		case:
 			panic("unexpected metadata request")
 		}

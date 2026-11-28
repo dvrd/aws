@@ -16,7 +16,7 @@ The package documentation is in `src/doc.odin` (`odin doc src`). To build, test 
 | Presigned GET | `s3_download_url` | (no I/O) | bearer credential, never log or persist it; 1 to 604800 seconds, default 300 |
 | SES send | `ses_send` | none | 15 s; `Rejected` is any answer other than 200 and is never replayed; only `Unavailable` is safe to retry |
 
-A blocking call must not run on an event-loop thread or in a request handler. Build the request with a builder and send it through the server's own transport. A builder does no I/O and returns an `S3_Request` whose `url` and `headers` borrow `context.temp_allocator`; the transport must copy them before they are released, and a late retry needs a new request.
+A blocking call must not run on an event-loop thread or in a request handler. Build the request with a builder and send it through the server's own transport. A builder does no I/O and returns an `S3_Request` whose `url` and `headers` borrow `context.temp_allocator`. A header is a name and a value, and an empty value is sent. The transport must copy them before they are released, and a late retry needs a new request.
 
 Keys are sent literally. `s3_key_strict` is an opt-in check for keys built from outside input.
 

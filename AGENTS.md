@@ -48,6 +48,10 @@ Run `task --list` for the current set.
 - `task qualify:probe`: build the live qualification probe into `build/probe`.
 - `task version`: show the last release and the version that merging `develop` into `main` would publish.
 
+## Output
+
+`task check`, `task test`, `task fuzz` and each of check's steps report by section: setup, unit, integration, conformance, fuzz, stress, qualification and e2e. On a terminal a live view shows the running step with a spinner, its timer and what it is doing, and every test running longer than 2 s with its own timer; elsewhere (CI, a pipe) each finished step prints one line, and anything still running is named every 30 s. A step's whole output goes to `build/test-output/<section>-<step>.log`, replaced on each run; a failed step prints its failed tests, the end of its log and the log's path, and a timeout names the tests still running. The runner's messages go through `say`, `note` and `fail` in `cmd/tasks/report.odin`, and a program run by a step reports what it is doing with `progress: <text>` lines on stdout.
+
 ## Tests
 
 `task test` exits 2 before compiling when the layout rule is violated: every `src/<file>.odin` needs `tests/unit/<file>_test.odin`, every `cmd/<name>/<file>.odin` needs `tests/unit/<name>/<file>_test.odin`, and every unit test file must name an existing source file. Helpers go in `tests/support/<name>/`.

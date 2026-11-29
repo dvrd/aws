@@ -548,6 +548,8 @@ run_case :: proc(
 	trust := false,
 	wrong_status := false,
 ) -> Case {
+	kind := "trust" if trust else "wrong-status" if wrong_status else "response"
+	fmt.printf("progress: case %s %d (%s)\n", method, status, kind)
 	observed := Observed {
 		response_error_code = "NotSent",
 	}

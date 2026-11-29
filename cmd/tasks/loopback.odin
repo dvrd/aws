@@ -60,6 +60,25 @@ ready_port :: proc(text: string) -> int {
 	return port if ok else 0
 }
 
+// Builds one loopback program, its compiler output in log; prints the log when it fails.
+loopback_build :: proc(build: []string, log: string) -> int {
+	say("progress: %s", command_describe(build))
+	child, started := spawn({command = build, output = log, errors = "&output"})
+	if !started {
+		return fail("cannot start %s", build[0])
+	}
+	deadline := task_timeout(BUILD_TIMEOUT)
+	code, finished := wait(&child, deadline)
+	if !finished {
+		return fail("building %s did not finish in %v", build[2], deadline)
+	}
+	if code != 0 {
+		complain("%s", read_text(log))
+		return fail("cannot build %s", build[2])
+	}
+	return 0
+}
+
 loopback_run :: proc(mode, report: string) -> int {
 	work, created := work_directory("tls-observation")
 	if !created {
@@ -93,19 +112,8 @@ loopback_run :: proc(mode, report: string) -> int {
 	append(&peer_compile, ..SANITIZED_FLAGS)
 	append(&peer_compile, fmt.aprintf("-out:%s", peer))
 	for build in ([][]string{compile[:], peer_compile[:]}) {
-		log := fmt.aprintf("%s/build.log", work)
-		child, started := spawn({command = build, output = log, errors = "&output"})
-		if !started {
-			return fail("cannot start %s", build[0])
-		}
-		deadline := task_timeout(BUILD_TIMEOUT)
-		code, finished := wait(&child, deadline)
-		if !finished {
-			return fail("building %s did not finish in %v", build[2], deadline)
-		}
-		if code != 0 {
-			fmt.eprint(read_text(log))
-			return fail("cannot build %s", build[2])
+		if code := loopback_build(build, fmt.aprintf("%s/build.log", work)); code != 0 {
+			return code
 		}
 	}
 
@@ -123,7 +131,7 @@ loopback_run :: proc(mode, report: string) -> int {
 			break
 		}
 		if !alive(&listener) {
-			fmt.eprint(read_text(peer_errors))
+			complain("%s", read_text(peer_errors))
 			return fail("the peer exited before it was ready")
 		}
 		time.sleep(20 * time.Millisecond)
@@ -137,6 +145,7 @@ loopback_run :: proc(mode, report: string) -> int {
 	}
 	native_output := fmt.aprintf("%s/native.out", work)
 	native_errors := fmt.aprintf("%s/native.err", work)
+	say("progress: %s probe against the peer on port %d", mode, port)
 	native, started := spawn({command = {probe, url}, output = native_output, errors = native_errors})
 	if !started {
 		return fail("cannot start the probe")
@@ -147,11 +156,11 @@ loopback_run :: proc(mode, report: string) -> int {
 		return fail("the %s probe did not finish in 10s", mode)
 	}
 	if native_code != 0 || read_text(native_errors) != "" {
-		fmt.eprint(read_text(native_errors))
+		complain("%s", read_text(native_errors))
 		return fail("the %s probe failed", mode)
 	}
 	if !peer_finished || peer_code != 0 || read_text(peer_errors) != "" {
-		fmt.eprint(read_text(peer_errors))
+		complain("%s", read_text(peer_errors))
 		return fail("the peer failed")
 	}
 
@@ -208,6 +217,6 @@ loopback_run :: proc(mode, report: string) -> int {
 	if report != "" && os.write_entire_file(report, fmt.aprintf("%s\n", summary)) != nil {
 		return fail("cannot write %s", report)
 	}
-	fmt.println(summary)
+	say("%s", summary)
 	return 0
 }

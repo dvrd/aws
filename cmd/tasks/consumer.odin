@@ -70,6 +70,6 @@ consumer_command :: proc(arguments: []string) -> int {
 	if code := run({binary}, timeout = task_timeout(RUN_TIMEOUT)); code != 0 {
 		return code
 	}
-	fmt.println("AWS isolated vendored consumer: build and execution passed (offline)")
+	say("AWS isolated vendored consumer: build and execution passed (offline)")
 	return 0
 }

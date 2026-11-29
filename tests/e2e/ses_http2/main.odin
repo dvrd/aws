@@ -244,7 +244,8 @@ cases_run :: proc() -> bool {
 		session_token = "public-fixture-session",
 	}
 	all := true
-	for item in CASES {
+	for item, index in CASES {
+		fmt.printf("progress: case %d/%d %s\n", index + 1, len(CASES), item.name)
 		seen = {}
 		current = item.answer
 		started := time.tick_now()

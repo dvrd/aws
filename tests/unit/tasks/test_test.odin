@@ -152,6 +152,32 @@ suites_fail_on_bad_memory_unless_the_user_decides :: proc(t: ^testing.T) {
 }
 
 @(test)
+suites_log_their_state_changes_unless_the_user_decides :: proc(t: ^testing.T) {
+	context.allocator = context.temp_allocator
+	flags := strings.join(suite_flags({}, "/shared", "/out/tests"), " ")
+	testing.expect(t, strings.contains(flags, "-define:ODIN_TEST_LOG_STATE_CHANGES=true"), flags)
+	testing.expect(t, strings.contains(flags, "-define:ODIN_TEST_FANCY=false"), flags)
+	mine := strings.join(suite_flags({"-define:ODIN_TEST_FANCY=true"}, "/shared", "/out/tests"), " ")
+	testing.expect(t, !strings.contains(mine, "-define:ODIN_TEST_FANCY=false"), mine)
+	testing.expect(t, strings.contains(mine, "-define:ODIN_TEST_LOG_STATE_CHANGES=true"), mine)
+}
+
+@(test)
+a_suite_counts_the_tests_it_declares :: proc(t: ^testing.T) {
+	context.allocator = context.temp_allocator
+	root := checkout_make(
+		t,
+		{
+			{"tests/unit/a_test.odin", "package aws\n@(test)\none :: proc(t: ^testing.T) {}\n\t@(test)\ntwo :: proc() {}\n"},
+			{"tests/unit/b_test.odin", "package aws\n@(test)\nthree :: proc(t: ^testing.T) {}\n// @(test) in a comment\n"},
+			{"tests/unit/helper.odin", "package aws\n@(test)\nnot_a_test_file :: proc() {}\n"},
+		},
+	)
+	defer os.remove_all(root)
+	testing.expect_value(t, suite_test_count(fmt.aprintf("%s/tests/unit", root)), 3)
+}
+
+@(test)
 ignored_files_are_neither_suites_nor_sources :: proc(t: ^testing.T) {
 	context.allocator = context.temp_allocator
 	root := checkout_make(

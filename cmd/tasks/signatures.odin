@@ -84,7 +84,7 @@ signatures_command :: proc(arguments: []string) -> int {
 		if !state.ok || actual != request.expected {
 			return fail("signature mismatch: %s", request.method)
 		}
-		fmt.printf("%s %s\n", request.method, actual)
+		say("%s %s", request.method, actual)
 	}
 	query :: "X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=AKIAIOSFODNN7EXAMPLE%2F20130524%2Fus-east-1%2Fs3%2Faws4_request&X-Amz-Date=20130524T000000Z&X-Amz-Expires=86400&X-Amz-SignedHeaders=host"
 	presign := signature(
@@ -94,7 +94,7 @@ signatures_command :: proc(arguments: []string) -> int {
 	if !state.ok || presign != "aeeed9bbccd4d02ee5c0109b86d86835f995330da4c265957d157751f604d404" {
 		return fail("presign mismatch")
 	}
-	fmt.printf("GET presign %s\n", presign)
+	say("GET presign %s", presign)
 	ses := signature(
 		&state,
 		fmt.aprintf(
@@ -109,6 +109,6 @@ signatures_command :: proc(arguments: []string) -> int {
 	if !state.ok || ses != "e99a4c5a7187beeb1818b101c484bbee3869e6b24eac0d093e2111c1a4ce0153" {
 		return fail("SES signature mismatch")
 	}
-	fmt.printf("SES POST %s\n", ses)
+	say("SES POST %s", ses)
 	return 0
 }

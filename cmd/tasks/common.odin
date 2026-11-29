@@ -93,12 +93,6 @@ shared_source :: proc() -> string {
 	return shared_pinned
 }
 
-fail :: proc(format: string, arguments: ..any) -> int {
-	fmt.eprintf("tasks: ")
-	fmt.eprintf(format, ..arguments)
-	fmt.eprintln()
-	return 1
-}
 
 // A private scratch directory with a resolved path. Remove it with os.remove_all.
 work_directory :: proc(name: string) -> (path: string, ok: bool) {
@@ -248,6 +242,13 @@ spawn :: proc(options: Spawn) -> (child: Child, ok: bool) {
 	stdout, stderr := posix.FD(-1), posix.FD(-1)
 	if options.output != "" {
 		stdout = posix.open(strings.clone_to_cstring(options.output), {.WRONLY, .CREAT, .TRUNC}, {.IRUSR, .IWUSR})
+	} else if log := report_log(); log != "" {
+		// While a step runs, a child's output without a file of its own goes to the
+		// step's log, stderr included unless it has its own file.
+		stdout = posix.open(strings.clone_to_cstring(log), {.WRONLY, .CREAT, .APPEND}, {.IRUSR, .IWUSR})
+		if options.errors == "" {
+			stderr = posix.dup(stdout)
+		}
 	}
 	if options.errors != "" && options.errors != "&output" {
 		stderr = posix.open(strings.clone_to_cstring(options.errors), {.WRONLY, .CREAT, .TRUNC}, {.IRUSR, .IWUSR})
@@ -292,11 +293,14 @@ spawn :: proc(options: Spawn) -> (child: Child, ok: bool) {
 }
 
 // The exit code of child, or finished == false after it outlived timeout and was
-// killed with its whole session. A zero timeout waits without limit.
+// killed with its whole session. A zero timeout waits without limit. While a step
+// is reported it polls, so the live view keeps moving.
 wait :: proc(child: ^Child, timeout: time.Duration = 0) -> (code: int, finished: bool) {
 	started := time.tick_now()
+	polling := timeout > 0 || reporter.active
 	for !child.reaped {
-		result := posix.waitpid(child.pid, &child.status, {.NOHANG} if timeout > 0 else {})
+		report_tick()
+		result := posix.waitpid(child.pid, &child.status, {.NOHANG} if polling else {})
 		if result == child.pid {
 			child.reaped = true
 			break
@@ -350,15 +354,17 @@ stop :: proc(child: ^Child) {
 }
 
 // Runs a command with this process's output and returns its exit code; 124 means
-// it outlived timeout.
-run :: proc(command: []string, directory := "", timeout: time.Duration = 0) -> int {
+// it outlived timeout. what names it in the report; empty describes the command.
+run :: proc(command: []string, directory := "", timeout: time.Duration = 0, what := "") -> int {
+	what := what if what != "" else command_describe(command)
+	report_phase(what)
 	child, started := spawn({command = command, directory = directory})
 	if !started {
 		return fail("cannot start %s", command[0])
 	}
 	code, finished := wait(&child, timeout)
 	if !finished {
-		fmt.eprintf("tasks: %s did not finish in %v\n", command[0], timeout)
+		report_timeout(what, timeout)
 		return 124
 	}
 	return code

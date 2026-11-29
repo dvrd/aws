@@ -11,8 +11,8 @@
     {
       "name": "surf",
       "source": "https://github.com/dvrd/surf.git",
-      "tag": "v0.6.1",
-      "commit": "b23b27a66e92614e7d588fbd095ca28bdb164250",
+      "tag": "v0.6.2",
+      "commit": "d306e946472bda72d5f95c56cedec577f4ec3ee2",
       "hash": "f18ce5d08bd9012baaa3539a29cf86b1a5ac32da52ab9d0cacb6a2408c7ec539"
     }
   ]

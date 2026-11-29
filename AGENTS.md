@@ -72,6 +72,8 @@ Every behavior change needs a test. When a documented limit changes, update `src
   ```sh
   gh pr create --base main --head develop --title "Release vX.Y.Z: <summary>"
   gh pr merge <number> --merge
+  sleep 10   # let GitHub queue the release run, then wait for it to finish
+  gh run watch "$(gh run list --workflow release.yml --limit 1 --json databaseId --jq '.[0].databaseId')" --exit-status
   gh release list --limit 1            # aws vX.Y.Z, Latest
   git fetch origin --tags
   git switch develop && git merge --ff-only origin/main && git push origin develop

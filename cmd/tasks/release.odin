@@ -60,8 +60,20 @@ version_less :: proc(a, b: Version) -> bool {
 
 // The type of a Conventional Commit subject, and whether it is marked breaking:
 // "feat(scope)!: text" is ("feat", true).
+// The header ends at the first colon outside the scope, so "feat(api:v2): x" has
+// the scope "api:v2", as in .github/workflows/release.yml.
 subject_type :: proc(subject: string) -> (type: string, breaking: bool, ok: bool) {
-	colon := strings.index_byte(subject, ':')
+	colon, depth := -1, 0
+	for character, index in subject {
+		if character == '(' {
+			depth += 1
+		} else if character == ')' {
+			depth -= 1
+		} else if character == ':' && depth == 0 {
+			colon = index
+			break
+		}
+	}
 	if colon < 1 {
 		return "", false, false
 	}

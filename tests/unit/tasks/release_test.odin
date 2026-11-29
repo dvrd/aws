@@ -45,6 +45,10 @@ subjects_decide_the_bump :: proc(t: ^testing.T) {
 		{{"fix: one"}, "BREAKING-CHANGE: also accepted", .Major},
 		{{"feature: not the feat type", "feat without a colon"}, "mentions BREAKING CHANGE: mid-line", .Patch},
 		{{"fix(a(b))!: malformed scope", "!: no type"}, "", .Patch},
+		// A colon inside the scope belongs to it, as in the release workflow.
+		{{"feat(api:v2): add endpoint"}, "", .Minor},
+		{{"fix(api:v2)!: change results"}, "", .Major},
+		{{"fix(api: unclosed scope"}, "", .Patch},
 	}
 	for item in cases {
 		context.allocator = context.temp_allocator

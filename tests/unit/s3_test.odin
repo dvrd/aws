@@ -942,7 +942,11 @@ s3_observer_counts_a_missing_object_as_an_answer :: proc(t: ^testing.T) {
 @(test)
 s3_endpoint_is_a_host_and_port_only :: proc(t: ^testing.T) {
 	for endpoint in ([]string{"https://example.com", "https://127.0.0.1:9000", "https://[::1]:9000", "https://s3.internal-zone.example"}) {
-		testing.expect_value(t, s3_config_error({bucket = "examplebucket", region = "us-east-1", endpoint = endpoint}), "")
+		testing.expect_value(
+			t,
+			s3_config_check({bucket = "examplebucket", region = "us-east-1", endpoint = endpoint}),
+			.None,
+		)
 	}
 	for endpoint in ([]string {
 			"http://example.com",
@@ -959,7 +963,7 @@ s3_endpoint_is_a_host_and_port_only :: proc(t: ^testing.T) {
 		}) {
 		testing.expect(
 			t,
-			s3_config_error({bucket = "examplebucket", region = "us-east-1", endpoint = endpoint}) != "",
+			s3_config_check({bucket = "examplebucket", region = "us-east-1", endpoint = endpoint}) != .None,
 			endpoint,
 		)
 	}
@@ -1032,12 +1036,16 @@ s3_endpoint_is_signed_as_written_and_decides_the_bucket_position :: proc(t: ^tes
 		}) {
 		testing.expect(
 			t,
-			s3_config_error({bucket = "examplebucket", region = "us-east-1", endpoint = endpoint}) != "",
+			s3_config_check({bucket = "examplebucket", region = "us-east-1", endpoint = endpoint}) != .None,
 			endpoint,
 		)
 	}
 	for endpoint in ([]string{"https://example.com:8443", "https://example.com:1", "https://example.com:65535", "https://[::1]", "https://[fe80::1]:9000"}) {
-		testing.expect_value(t, s3_config_error({bucket = "examplebucket", region = "us-east-1", endpoint = endpoint}), "")
+		testing.expect_value(
+			t,
+			s3_config_check({bucket = "examplebucket", region = "us-east-1", endpoint = endpoint}),
+			.None,
+		)
 	}
 
 	credentials := S3_REQUEST_FIXTURE_CREDENTIALS
@@ -1106,20 +1114,18 @@ s3_validation_http :: proc(request: HTTP_Request) -> ([]u8, HTTP_Result) {
 @(test)
 s3_config_check_names_each_configuration_failure :: proc(t: ^testing.T) {
 	cases := []struct {
-		config:  S3_Config,
-		error:   S3_Config_Error,
-		text:    string,
+		config: S3_Config,
+		error:  S3_Config_Error,
 	} {
-		{{bucket = "examplebucket", region = "us-east-1"}, .None, ""},
-		{{bucket = ""}, .Not_Configured, ""},
-		{{bucket = "ab", region = "us-east-1"}, .Bucket_Or_Region_Missing, "S3 requires AWS_S3_BUCKET and AWS_REGION"},
-		{{bucket = "Abc", region = "us-east-1"}, .Invalid_Bucket, "Invalid S3 bucket name"},
-		{{bucket = "abc", region = "US-EAST-1"}, .Invalid_Region, "Invalid AWS region"},
-		{{bucket = "abc", region = "us-east-1", endpoint = "http://example.com"}, .Invalid_Endpoint, "S3 endpoint must be an HTTPS origin"},
+		{{bucket = "examplebucket", region = "us-east-1"}, .None},
+		{{bucket = ""}, .Not_Configured},
+		{{bucket = "ab", region = "us-east-1"}, .Bucket_Or_Region_Missing},
+		{{bucket = "Abc", region = "us-east-1"}, .Invalid_Bucket},
+		{{bucket = "abc", region = "US-EAST-1"}, .Invalid_Region},
+		{{bucket = "abc", region = "us-east-1", endpoint = "http://example.com"}, .Invalid_Endpoint},
 	}
 	for item in cases {
 		testing.expect_value(t, s3_config_check(item.config), item.error)
-		testing.expect_value(t, s3_config_error(item.config), item.text)
 	}
 }
 
@@ -1130,33 +1136,27 @@ s3_config_refuses_buckets_and_regions_that_would_change_the_host :: proc(t: ^tes
 	context.allocator = context.temp_allocator
 	long_ok := strings.repeat("a", 63)
 	long_bad := strings.repeat("a", 64)
-	required :: "S3 requires AWS_S3_BUCKET and AWS_REGION"
 	for item in ([]struct {
-			bucket, region, expected: string,
+			bucket, region: string,
+			error:          S3_Config_Error,
 		} {
-			{"", "us-east-1", ""},
-			{"abc", "us-east-1", ""},
-			{long_ok, "us-east-1", ""},
-			{"my-bucket.v2", "us-east-1", ""},
-			{"ab", "us-east-1", required},
-			{long_bad, "us-east-1", required},
-			{"abc", "", required},
-			{"Abc", "us-east-1", "Invalid S3 bucket name"},
-			{"my_bucket", "us-east-1", "Invalid S3 bucket name"},
-			{"my/bucket", "us-east-1", "Invalid S3 bucket name"},
-			{"my bucket", "us-east-1", "Invalid S3 bucket name"},
-			{"abc", "US-EAST-1", "Invalid AWS region"},
-			{"abc", "us.east.1", "Invalid AWS region"},
-			{"abc", "us-east-1/", "Invalid AWS region"},
-			{"abc", "eu_west_1", "Invalid AWS region"},
+			{"", "us-east-1", .Not_Configured},
+			{"abc", "us-east-1", .None},
+			{long_ok, "us-east-1", .None},
+			{"my-bucket.v2", "us-east-1", .None},
+			{"ab", "us-east-1", .Bucket_Or_Region_Missing},
+			{long_bad, "us-east-1", .Bucket_Or_Region_Missing},
+			{"abc", "", .Bucket_Or_Region_Missing},
+			{"Abc", "us-east-1", .Invalid_Bucket},
+			{"my_bucket", "us-east-1", .Invalid_Bucket},
+			{"my/bucket", "us-east-1", .Invalid_Bucket},
+			{"my bucket", "us-east-1", .Invalid_Bucket},
+			{"abc", "US-EAST-1", .Invalid_Region},
+			{"abc", "us.east.1", .Invalid_Region},
+			{"abc", "us-east-1/", .Invalid_Region},
+			{"abc", "eu_west_1", .Invalid_Region},
 		}) {
-		testing.expectf(
-			t,
-			s3_config_error({bucket = item.bucket, region = item.region}) == item.expected,
-			"%q %q",
-			item.bucket,
-			item.region,
-		)
+		testing.expect_value(t, s3_config_check({bucket = item.bucket, region = item.region}), item.error)
 	}
 
 	s3_validation_count = {}

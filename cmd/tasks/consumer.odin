@@ -20,7 +20,7 @@ consumer_libraries :: proc(root: string) -> (names: []string, ok: bool) {
 CONSUMER_SOURCE :: `package main
 import aws "shared:aws"
 main :: proc() {
-    assert(aws.s3_config_error({bucket="examplebucket", region="us-east-1"}) == "")
+    assert(aws.s3_config_check({bucket="examplebucket", region="us-east-1"}) == .None)
     assert(aws.ses_config_valid({region="us-east-1", sender="from@example.test", recipient="to@example.test"}))
     _, error := aws.read_limited("", 65536)
     assert(error.kind == .Invalid_Input)

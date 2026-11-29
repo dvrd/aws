@@ -165,7 +165,7 @@ scope_decode :: proc(data: []u8) -> (Scope, json.Value, bool) {
 
 scope_valid :: proc(scope: Scope) -> bool {
 	if !strings.has_prefix(scope.bucket, "webtools-qualification-") ||
-	   aws.s3_config_error({bucket = scope.bucket, region = scope.region}) != "" ||
+	   aws.s3_config_check({bucket = scope.bucket, region = scope.region}) != .None ||
 	   len(scope.profile) == 0 ||
 	   len(scope.profile) > 64 ||
 	   len(scope.expected_account) != 12 ||

@@ -45,6 +45,10 @@ subjects_decide_the_bump :: proc(t: ^testing.T) {
 		{{"fix: one"}, "BREAKING-CHANGE: also accepted", .Major},
 		{{"feature: not the feat type", "feat without a colon"}, "mentions BREAKING CHANGE: mid-line", .Patch},
 		{{"fix(a(b))!: malformed scope", "!: no type"}, "", .Patch},
+		// A colon inside the scope belongs to it, as in the release workflow.
+		{{"feat(api:v2): add endpoint"}, "", .Minor},
+		{{"fix(api:v2)!: change results"}, "", .Major},
+		{{"fix(api: unclosed scope"}, "", .Patch},
 	}
 	for item in cases {
 		context.allocator = context.temp_allocator
@@ -56,38 +60,19 @@ subjects_decide_the_bump :: proc(t: ^testing.T) {
 }
 
 @(test)
-nothing_reaches_v1_until_it_is_asked_for :: proc(t: ^testing.T) {
+breaking_changes_bump_the_minor_version_before_v1 :: proc(t: ^testing.T) {
 	// Before v1 a breaking change is held to minor; the rest is unchanged.
-	testing.expect_value(t, release_bump({0, 2, 0}, .Major, false), Bump.Minor)
-	testing.expect_value(t, release_bump({0, 2, 0}, .Minor, false), Bump.Minor)
-	testing.expect_value(t, release_bump({0, 2, 0}, .Patch, false), Bump.Patch)
-	testing.expect_value(t, version_next({0, 2, 0}, release_bump({0, 2, 0}, .Major, false)), Version{0, 3, 0})
-	// Asking for it publishes v1.0.0 whatever the commits say.
-	for bump in Bump {
-		testing.expect_value(t, version_next({0, 9, 4}, release_bump({0, 9, 4}, bump, true)), Version{1, 0, 0})
-	}
+	testing.expect_value(t, release_bump({0, 2, 0}, .Major), Bump.Minor)
+	testing.expect_value(t, release_bump({0, 2, 0}, .Minor), Bump.Minor)
+	testing.expect_value(t, release_bump({0, 2, 0}, .Patch), Bump.Patch)
+	testing.expect_value(t, version_next({0, 2, 0}, release_bump({0, 2, 0}, .Major)), Version{0, 3, 0})
 	// After v1 the commits decide, a breaking change included.
-	testing.expect_value(t, release_bump({1, 4, 2}, .Major, false), Bump.Major)
-	testing.expect_value(t, release_bump({1, 4, 2}, .Minor, false), Bump.Minor)
-	testing.expect_value(t, release_bump({1, 4, 2}, .Patch, false), Bump.Patch)
-	testing.expect(t, !plan_valid({stable = true, latest = {1, 0, 0}, previous = "v1.0.0"}))
-	testing.expect(t, plan_valid({stable = true, latest = {0, 3, 0}, previous = "v0.3.0"}))
+	testing.expect_value(t, release_bump({1, 4, 2}, .Major), Bump.Major)
+	testing.expect_value(t, release_bump({1, 4, 2}, .Minor), Bump.Minor)
+	testing.expect_value(t, release_bump({1, 4, 2}, .Patch), Bump.Patch)
 }
 
 @(test)
-release_accepts_stable_and_allow_drift :: proc(t: ^testing.T) {
-	options, ok := release_options({"--stable", "--allow-drift"})
-	testing.expect(t, ok && options.stable && options.allow_drift)
-	_, valid := release_options({"--allow"})
-	testing.expect(t, !valid)
-}
-
-@(test)
-release_accepts_push :: proc(t: ^testing.T) {
-	options, ok := release_options({"--push"})
-	testing.expect(t, ok && options.push && !options.stable && !options.allow_drift)
-	options, ok = release_options({"--push", "--stable", "--allow-drift"})
-	testing.expect(t, ok && options.push && options.stable && options.allow_drift)
-	_, valid := release_options({"--publish"})
-	testing.expect(t, !valid)
+version_takes_no_options :: proc(t: ^testing.T) {
+	testing.expect_value(t, version_command({"--stable"}), 64)
 }

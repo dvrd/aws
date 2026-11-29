@@ -115,24 +115,6 @@ s3_config_check :: proc(config: S3_Config) -> S3_Config_Error {
 	return .None
 }
 
-// The English form of s3_config_check, kept for callers that match these strings.
-// New code uses s3_config_check. This wrapper will be removed once those callers move.
-s3_config_error :: proc(config: S3_Config) -> string {
-	switch s3_config_check(config) {
-	case .None, .Not_Configured:
-		return ""
-	case .Bucket_Or_Region_Missing:
-		return "S3 requires AWS_S3_BUCKET and AWS_REGION"
-	case .Invalid_Bucket:
-		return "Invalid S3 bucket name"
-	case .Invalid_Region:
-		return "Invalid AWS region"
-	case .Invalid_Endpoint:
-		return "S3 endpoint must be an HTTPS origin"
-	}
-	return ""
-}
-
 // A host and an optional port, nothing else: no path, query, user or space. The
 // host is lower case and the port is not the default, so that the Host a client
 // sends cannot differ from the one that was signed.

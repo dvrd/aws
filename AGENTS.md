@@ -45,7 +45,7 @@ Run `task --list` for the current set.
 - `task odin:pin`: record the current fork commit in `ODIN_COMMIT`.
 - `task qualify -- <command> --state-dir <dir>`: live AWS qualification (see below).
 - `task qualify:probe`: build the live qualification probe into `build/probe`.
-- `task version`: show the last release and the next one. `task release`: tag the next version.
+- `task version`: show the last release and the version that merging `develop` into `main` would publish.
 
 ## Tests
 
@@ -65,8 +65,19 @@ Every behavior change needs a test. When a documented limit changes, update `src
 ## Commits and releases
 
 - Commit subjects follow Conventional Commits, and `!` marks a breaking change. The subjects choose the version.
-- The version comes from the subjects since the last `vX.Y.Z` tag: `type!:` or a `BREAKING CHANGE:` footer is major, `feat:` is minor, anything else is patch. Before v1 a breaking change bumps the minor version, and only `task release -- --stable` publishes v1.0.0.
-- `task release` tags a clean `main` with an annotated tag listing the subjects. `--push` pushes the tag, and `--allow-drift` releases although the shared collection or compiler differs from its pin. Consumers pin with `krs update aws@<tag>`.
+- The version comes from the subjects since the last `vX.Y.Z` tag: `type!:` or a `BREAKING CHANGE:` footer is major, `feat:` is minor, anything else is patch. The largest change wins. Before v1 a breaking change bumps the minor version; v1.0.0 is cut by changing that rule in `.github/workflows/release.yml` and `cmd/tasks/release.odin`.
+- Pushing to `develop` publishes nothing. A release is one pull request from `develop` into `main`, merged with a merge commit (a squash or rebase discards the subjects that choose the version). Never tag by hand: the **Release aws** workflow (`.github/workflows/release.yml`) creates the tag and the GitHub Release when the pull request merges. Consumers pin with `krs update aws@<tag>`.
+- Merging into `main` publishes a version that consumers pin, so do it only when a release was asked for. Before opening the pull request, run `task version` on `develop` and fix the subjects if it is not the version you intend; rerun the live qualification when the release changes how requests are sent. Then:
+
+  ```sh
+  gh pr create --base main --head develop --title "Release vX.Y.Z: <summary>"
+  gh pr merge <number> --merge
+  gh release list --limit 1            # aws vX.Y.Z, Latest
+  git fetch origin --tags
+  git switch develop && git merge --ff-only origin/main && git push origin develop
+  ```
+
+  The last line brings the tagged merge commit back into `develop`; without it `task version` keeps counting from the previous release. If the workflow fails, rerun **Release aws** in GitHub Actions; a later merge also publishes every commit a failed run left unpublished.
 - Commits, tags, pull request descriptions and repository files carry no co-author trailer and no attribution to the tools that helped write them.
 
 ## Live qualification

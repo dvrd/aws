@@ -71,14 +71,8 @@ COMMANDS := [?]Command {
 	{
 		"version",
 		version_command,
-		"version [--stable]",
-		"Show the last released version and the one the next release would get.",
-	},
-	{
-		"release",
-		release_command,
-		"release [--stable] [--allow-drift] [--push]",
-		"Check, then tag HEAD with the next semantic version. --stable publishes v1.0.0.",
+		"version",
+		"Show the last released version and the one merging develop into main would publish.",
 	},
 }
 

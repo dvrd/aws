@@ -63,14 +63,14 @@ odin_command :: proc(arguments: []string) -> int {
 
 	problems, pin := odin_pin_problems(root_directory())
 	if len(problems) == 0 {
-		fmt.printf("odin: %s (pinned)\n", pin)
+		say("odin: %s (pinned)", pin)
 	}
 	result := 0
 	for problem in problems {
 		if strict {
 			result = fail("odin: %s", problem)
 		} else {
-			fmt.printf("odin: warning: %s\n", problem)
+			note("odin: warning: %s", problem)
 		}
 	}
 	return result

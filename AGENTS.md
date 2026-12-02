@@ -7,7 +7,7 @@
 - The Odin fork at `~/dev/oss/Odin`. Check: `odin version`. `ODIN_COMMIT` records the fork commit the suites are tested with; `task deps` reports drift from the pins.
 - `git` and network access the first time a lock is used: the tasks fetch the packages pinned in `.krs/packages.json` (`async`, `surf`) at their recorded commits, check them against the recorded hashes and keep them in `build/shared/<SHA-256 of the lock>/`. `krs` changes the pins: `krs update <pkg>@<tag>`. Check: `task deps`.
 - `openssl` on `PATH`: `cmd/tasks/signatures.odin` runs `openssl dgst` to check SigV4 signatures independently. Check: `openssl version`.
-- For the sanitized tasks (`test:credentials`, `test:loopback`, `test:native-errors`), a clang whose major version equals Odin's LLVM backend. Check: `odin report | grep LLVM`, then install `llvm@<N>`. `sanitizer_clang_select` in `cmd/tasks/common.odin` looks in `/opt/homebrew/opt/llvm@<N>/bin/clang`, `/usr/local/opt/llvm@<N>/bin/clang` and `/usr/lib/llvm-<N>/bin/clang`. If neither a versioned clang nor the system clang matches the `Backend: LLVM` major and no `ODIN_CLANG_PATH` is set, the task stops with `need clang <N>`.
+- For the sanitized tasks (`test:credentials`, `test:loopback`, `test:native-errors`, `test:ses-http2`), a clang whose major version equals Odin's LLVM backend. Check: `odin report | grep LLVM`, then install `llvm@<N>`. `sanitizer_clang_select` in `cmd/tasks/common.odin` looks in `/opt/homebrew/opt/llvm@<N>/bin/clang`, `/usr/local/opt/llvm@<N>/bin/clang` and `/usr/lib/llvm-<N>/bin/clang`. If neither a versioned clang nor the system clang matches the `Backend: LLVM` major and no `ODIN_CLANG_PATH` is set, the task stops with `need clang <N>`.
 - CI (`.github/workflows/check.yml`) runs `task check` on Ubuntu and macOS for pushes to `main` and `develop` and for pull requests. It builds the Odin fork at `ODIN_COMMIT` and krs v0.3.1, installs LLVM of that compiler's major, and sets `AWS_TASK_TIMEOUT_SCALE` to 3. No secrets and no AWS access. The job limit is 30 minutes.
 
 ## Environment variables
@@ -40,12 +40,17 @@ Run `task --list` for the current set.
 - `task test:signatures`: recompute the reference SigV4 signatures with OpenSSL.
 - `task test:consumer`: build and run a consumer that vendors the library.
 - `task test:credentials`, `task test:loopback`, `task test:native-errors`: sanitized runs against fixtures and an owned TLS peer.
+- `task test:ses-http2`: sanitized SES sends with the default executor against an owned TLS server that speaks HTTP/2 only, as SES endpoints do.
 - `task deps`: fetch the pinned collection if this lock is new, and compare the collection in use with the pins in `.krs/packages.json`.
 - `task deps:install`: fetch the pinned collection into `build/shared`; does nothing when this lock's collection is already there.
 - `task odin:pin`: record the current fork commit in `ODIN_COMMIT`.
 - `task qualify -- <command> --state-dir <dir>`: live AWS qualification (see below).
 - `task qualify:probe`: build the live qualification probe into `build/probe`.
 - `task version`: show the last release and the version that merging `develop` into `main` would publish.
+
+## Output
+
+`task check`, `task test`, `task fuzz` and each of check's steps report by section: setup, unit, integration, conformance, fuzz, stress, qualification and e2e. On a terminal a live view shows the running step with a spinner, its timer and what it is doing, and every test running longer than 2 s with its own timer; elsewhere (CI, a pipe) each finished step prints one line, and anything still running is named every 30 s. A step's whole output goes to `build/test-output/<section>-<step>.log`, replaced on each run; a failed step prints its failed tests, the end of its log and the log's path, and a timeout names the tests still running. The runner's messages go through `say`, `note` and `fail` in `cmd/tasks/report.odin`, and a program run by a step reports what it is doing with `progress: <text>` lines on stdout.
 
 ## Tests
 

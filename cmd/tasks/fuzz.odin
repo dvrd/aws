@@ -62,7 +62,7 @@ fuzz_command :: proc(arguments: []string) -> int {
 	if !seed_set {
 		seed = fuzz_clock_seed()
 	}
-	fmt.printf("fuzz: seed=%d\n", seed)
+	note("fuzz: seed=%d", seed)
 	forwarded := make([dynamic]string)
 	append(&forwarded, "--package", "fuzz", "--", fmt.aprintf("-define:AWS_FUZZ_SEED=%d", seed))
 	if rounds_set {
@@ -71,7 +71,7 @@ fuzz_command :: proc(arguments: []string) -> int {
 	code := test_command(forwarded[:])
 	if code != 0 {
 		line := fuzz_reproduce(seed)
-		fmt.println(line)
+		note("%s", line)
 		delete(line)
 	}
 	return code

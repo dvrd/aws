@@ -131,6 +131,12 @@ tasks:
     cmds:
       - build/tasks native-errors {{.CLI_ARGS}}
 
+  test:ses-http2:
+    desc: Check SES sends over HTTP/2 against an owned TLS server
+    deps: [tasks]
+    cmds:
+      - build/tasks ses-http2
+
   qualify:
     desc: Run the live qualification runner (plan, run, reconcile, cleanup, send, status)
     summary: |

@@ -322,7 +322,7 @@ pinned_collection :: proc(root: string, cache := "") -> (path: string, ok: bool)
 	defer os.remove_all(work)
 	stage := fmt.aprintf("%s/collection", work)
 	for pin in pins {
-		fmt.printf("deps: fetching %s %s\n", pin.name, pin.tag)
+		say("deps: fetching %s %s", pin.name, pin.tag)
 		tree := pin_fetch(pin, work) or_return
 		if !pin_install(pin, tree, fmt.aprintf("%s/%s", stage, pin.name)) {
 			fail("%s: %s at %s does not have the pinned hash", pin.name, pin.source, pin.commit)
@@ -362,7 +362,7 @@ deps_compare :: proc(pins: []Pin, shared: string) -> (problems: []string) {
 		if !ok {
 			append(&found, fmt.aprintf("%s: cannot hash %s", pin.name, path))
 		} else if digest == pin.hash {
-			fmt.printf("deps: %s %s matches the pin\n", pin.name, pin.tag)
+			say("deps: %s %s matches the pin", pin.name, pin.tag)
 		} else {
 			commit := pin.commit[:min(9, len(pin.commit))]
 			append(&found, fmt.aprintf("%s: %s differs from the pinned %s (%s)", pin.name, path, pin.tag, commit))
@@ -390,7 +390,7 @@ deps_command :: proc(arguments: []string) -> int {
 		if strict {
 			fail("%s", problem)
 		} else {
-			fmt.printf("deps: warning: %s\n", problem)
+			note("deps: warning: %s", problem)
 		}
 	}
 	return 1 if strict && len(problems) > 0 else 0
@@ -406,6 +406,6 @@ deps_install_command :: proc(arguments: []string) -> int {
 	if !ok {
 		return fail("cannot prepare the pinned dependencies")
 	}
-	fmt.printf("deps: the pinned collection is %s\n", path)
+	say("deps: the pinned collection is %s", path)
 	return 0
 }

@@ -67,6 +67,7 @@ COMMANDS := [?]Command {
 		"native-errors [--report FILE]",
 		"Check S3 error handling against an owned TLS peer.",
 	},
+	{"ses-http2", ses_http2_command, "ses-http2", "Check SES sends over HTTP/2 against an owned TLS server."},
 	{"probe", probe_command, "probe", "Build the live qualification probe into build/probe."},
 	{
 		"version",
@@ -99,7 +100,10 @@ main :: proc() {
 			fmt.printf("usage: tasks %s\n\n%s\n", command.usage, command.description)
 			return
 		}
-		os.exit(command.run(arguments))
+		if command_reported(name) {
+			report_open()
+		}
+		os.exit(report_close(step_run(command, arguments)))
 	}
 	fmt.eprintf("tasks: unknown command %q (see tasks --help)\n", name)
 	os.exit(64)
@@ -118,6 +122,7 @@ CHECK_STEPS :: []string {
 	"credentials",
 	"loopback",
 	"native-errors",
+	"ses-http2",
 }
 
 check_command :: proc(arguments: []string) -> int {
@@ -126,12 +131,19 @@ check_command :: proc(arguments: []string) -> int {
 		if !found {
 			return fail("check has no step %s", step)
 		}
-		if code := command.run(nil); code != 0 {
-			fmt.eprintf("tasks: %s failed\n", step)
+		if code := step_run(command, nil); code != 0 {
+			if !reporter.active {
+				fail("%s failed", step)
+			}
 			return code
 		}
 	}
 	return 0
+}
+
+// Commands whose progress is reported: check, the test runners, and check's steps.
+command_reported :: proc(name: string) -> bool {
+	return name == "check" || name == "test" || name == "fuzz" || command_section(name) != ""
 }
 
 command_find :: proc(name: string) -> (Command, bool) {

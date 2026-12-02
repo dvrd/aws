@@ -124,6 +124,7 @@ credentials_command :: proc(arguments: []string) -> int {
 		case:
 			append(&environment, "AWS_CONTAINER_CREDENTIALS_RELATIVE_URI=/v2/credentials/fixture")
 		}
+		say("progress: fixture %s", mode)
 		child, started := spawn({command = {fixture, mode}, environment = environment[:], exact = true})
 		if !started {
 			return fail("cannot start the fixture")
@@ -136,6 +137,6 @@ credentials_command :: proc(arguments: []string) -> int {
 			return code
 		}
 	}
-	fmt.println("Credential resolver fixtures passed; synthetic files/environment and fake HTTP only")
+	say("Credential resolver fixtures passed; synthetic files/environment and fake HTTP only")
 	return 0
 }

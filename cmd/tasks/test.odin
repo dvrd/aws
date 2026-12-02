@@ -12,6 +12,9 @@ SUITE_TIMEOUT :: 300 * time.Second
 // Memory tracking is on in every test; with this a leak or a bad free fails the
 // test instead of only printing a warning.
 SUITE_MEMORY_FLAG :: "-define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true"
+// Each test's state changes are logged for the report (report.odin), and Odin's own
+// animated view stays off: the reporter draws one for every kind of step.
+SUITE_REPORT_FLAGS :: [?]string{"-define:ODIN_TEST_LOG_STATE_CHANGES=true", "-define:ODIN_TEST_FANCY=false"}
 
 // The packages whose source files each need a unit test file of the same name:
 // the library in src/, and every program in cmd/<name>/. Their unit tests are in
@@ -118,7 +121,7 @@ layout_problems :: proc(root: string, homes: []Home) -> []string {
 layout_command :: proc(arguments: []string) -> int {
 	problems := layout_problems(root_directory(), homes_find(root_directory()))
 	for problem in problems {
-		fmt.eprintln(problem)
+		complain("%s", problem)
 	}
 	return 1 if len(problems) > 0 else 0
 }
@@ -182,7 +185,7 @@ test_command :: proc(arguments: []string) -> int {
 	homes := homes_find(repository)
 	if problems := layout_problems(repository, homes); len(problems) > 0 {
 		for problem in problems {
-			fmt.eprintln(problem)
+			complain("%s", problem)
 		}
 		return 2
 	}
@@ -192,9 +195,9 @@ test_command :: proc(arguments: []string) -> int {
 		return fail("no matching test suites")
 	}
 	if escapes := imports_escaping(repository); len(escapes) > 0 {
-		fmt.eprintln("Relative imports leave the repository; use shared:<library> instead:")
+		complain("Relative imports leave the repository; use shared:<library> instead:")
 		for escape in escapes {
-			fmt.eprintln(escape)
+			complain("%s", escape)
 		}
 		return 2
 	}
@@ -207,7 +210,7 @@ test_command :: proc(arguments: []string) -> int {
 	if os.symlink(fmt.aprintf("%s/src", repository), fmt.aprintf("%s/aws", shared)) != nil {
 		return fail("cannot stage the library")
 	}
-	fmt.printf("Library aws from %s/src; dependencies from %s\n", root, dependencies)
+	say("Library aws from %s/src; dependencies from %s", root, dependencies)
 
 	flags := suite_flags(user[:], shared, fmt.aprintf("%s/tests", work))
 	for suite, number in suites {
@@ -219,11 +222,13 @@ test_command :: proc(arguments: []string) -> int {
 			}
 			target = staged_target
 		}
-		fmt.printf("Testing %s\n", suite.relative)
 		command := make([dynamic]string)
 		append(&command, compiler_path(), "test", target)
 		append(&command, ..flags)
-		if code := run(command[:], repository, SUITE_TIMEOUT); code != 0 {
+		report_step_begin(suite_section(suite.relative), suite.relative, suite_test_count(target))
+		say("Testing %s", suite.relative)
+		what := fmt.tprintf("odin test %s", suite.relative)
+		if code := report_step_end(run(command[:], repository, SUITE_TIMEOUT, what)); code != 0 {
 			return code
 		}
 	}
@@ -247,10 +252,35 @@ suite_flags :: proc(user: []string, shared, output: string) -> []string {
 	if !has_memory_flag {
 		append(&flags, SUITE_MEMORY_FLAG)
 	}
+	report_flags: for flag in SUITE_REPORT_FLAGS {
+		name := flag[:strings.index_byte(flag, '=') + 1]
+		for user_flag in user {
+			if strings.has_prefix(user_flag, name) {
+				continue report_flags
+			}
+		}
+		append(&flags, flag)
+	}
 	if !has_output {
 		append(&flags, fmt.aprintf("-out:%s", output))
 	}
 	return flags[:]
+}
+
+// The tests a suite declares: its @(test) procedures, counted in its *_test.odin files.
+suite_test_count :: proc(directory: string) -> int {
+	count := 0
+	for name in odin_files(directory) {
+		if !strings.has_suffix(name, "_test.odin") {
+			continue
+		}
+		for line in strings.split_lines(read_text(fmt.tprintf("%s/%s", directory, name)), context.temp_allocator) {
+			if strings.trim_space(line) == "@(test)" {
+				count += 1
+			}
+		}
+	}
+	return count
 }
 
 // The package of home, its support files and the suite's files, in one directory.
@@ -261,7 +291,7 @@ suite_stage :: proc(repository, target: string, home: Home, suite: Suite) -> (di
 		for name in odin_files(fmt.aprintf("%s/%s", repository, source)) {
 			destination := fmt.aprintf("%s/%s", target, name)
 			if other, found := origins[name]; found {
-				fmt.eprintf("tasks: %s/%s clashes with %s/%s\n", source, name, other, name)
+				fail("%s/%s clashes with %s/%s", source, name, other, name)
 				return "", false
 			}
 			origins[name] = source
@@ -311,8 +341,27 @@ suites_find :: proc(root, selected: string, homes: []Home) -> []Suite {
 		}
 		append(&suites, Suite{relative = relative, owner = owner, home = suite_home(root, relative, homes)})
 	}
-	slice.sort_by(suites[:], proc(a, b: Suite) -> bool {return a.relative < b.relative})
+	slice.sort_by(suites[:], suite_before)
 	return suites[:]
+}
+
+// Suites run section by section, cheapest failures first, and by path within one.
+SUITE_SECTIONS :: [?]string{"unit", "integration", "conformance", "fuzz", "stress", "qualification"}
+
+suite_before :: proc(a, b: Suite) -> bool {
+	rank_a, rank_b := suite_rank(a.relative), suite_rank(b.relative)
+	return rank_a < rank_b if rank_a != rank_b else a.relative < b.relative
+}
+
+suite_rank :: proc(relative: string) -> int {
+	sections := SUITE_SECTIONS
+	section := suite_section(relative)
+	for name, index in sections {
+		if name == section {
+			return index
+		}
+	}
+	return len(sections)
 }
 
 // Tracked and untracked unignored files of a Git checkout, or every non-hidden
@@ -334,7 +383,7 @@ repository_stage :: proc(root, repository: string) -> bool {
 			return false
 		}
 		if error := os.copy_file(destination, source); error != nil {
-			fmt.eprintf("tasks: %s: %v\n", relative, error)
+			fail("%s: %v", relative, error)
 			return false
 		}
 	}

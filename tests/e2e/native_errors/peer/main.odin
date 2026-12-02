@@ -4,18 +4,16 @@
 // root. Each case serves one TLS 1.3 connection to the probe built from
 // tests/e2e/native_errors/probe and checks what both sides observed.
 //
-// The server runs on async's runtime through shared:async/connection. The fork's
-// core:nbio loop hangs on Linux: io_uring_enter waits for a completion while a
-// callback queued from another callback sits unread, so the handshake timeout
-// never fires. async's TLS server tests left that loop for the same reason.
+// The server runs on async's runtime through the connection bridge in the async
+// root. The fork's core:nbio loop hangs on Linux: io_uring_enter waits for a
+// completion while a callback queued from another callback sits unread, so the
+// handshake timeout never fires. async's TLS server tests left that loop for
+// the same reason.
 package main
 
 import "core:bytes"
 import async "shared:async"
-import adapter "shared:async/connection"
 import tls "shared:async/tls"
-import credentials "shared:async/tls/credentials"
-import store "shared:async/tls/credentials/store"
 import "core:encoding/json"
 import "core:fmt"
 import "core:mem"
@@ -113,14 +111,15 @@ Session :: struct {
 
 // One accepted socket, served on a single task of an async runtime.
 Owned_Peer :: struct {
-	session:   ^Session,
-	store:     ^store.Store,
-	allocator: mem.Allocator,
-	runtime:   async.Runtime,
-	task:      async.Task,
-	socket:    async.Socket,
-	loop:      adapter.Executor,
-	transport: adapter.Transport,
+	session:      ^Session,
+	certificate:  ^tls.Certificate,
+	certificates: [1]^tls.Certificate,
+	allocator:    mem.Allocator,
+	runtime:      async.Runtime,
+	task:         async.Task,
+	socket:       async.Socket,
+	loop:         async.Connection_Executor,
+	transport:    async.Connection_Transport,
 	// Set once the TLS server has accepted its handshake, so cancellation closes
 	// through that server rather than the raw socket.
 	ready:     bool,
@@ -375,22 +374,22 @@ peer_done :: proc(p: rawptr) {
 peer_resume :: proc(p: rawptr) -> async.Resume_Result {
 	peer := cast(^Owned_Peer)p
 	if !peer.ready {
-		if error := adapter.init_executor(&peer.loop, &peer.runtime, &peer.task); error.kind != .None {
+		if error := async.connection_init_executor(&peer.loop, &peer.runtime, &peer.task); error != nil {
 			peer.failure = "owned executor rejected"
 			return .Done
 		}
-		if error := adapter.init_transport(&peer.transport, &peer.loop, peer.socket); error.kind != .None {
+		if error := async.connection_init_transport(&peer.transport, &peer.loop, peer.socket); error != nil {
 			peer.failure = "owned transport rejected"
 			return .Done
 		}
 		config := tls.Server_Async_Config {
-			store             = peer.store,
+			certificates      = peer.certificates[:],
 			handshake_timeout = PEER_TIMEOUT,
 		}
 		bound := tls.server_async_server(
 			&peer.session.server,
-			adapter.stream(&peer.transport),
-			adapter.executor(&peer.loop),
+			async.connection_stream(&peer.transport),
+			async.connection_executor(&peer.loop),
 			config,
 			peer.allocator,
 		)
@@ -415,18 +414,18 @@ peer_resume :: proc(p: rawptr) -> async.Resume_Result {
 		}
 		peer.ready = true
 	}
-	if adapter.fault(&peer.loop) != .None {
+	if async.connection_fault(&peer.loop) != .None {
 		tls.server_async_abandon(&peer.session.server)
 		peer.failure = "owned connection failed"
 		return .Done
 	}
-	result := adapter.drive(&peer.loop)
-	if adapter.fault(&peer.loop) != .None {
+	result := async.connection_drive(&peer.loop)
+	if async.connection_fault(&peer.loop) != .None {
 		tls.server_async_abandon(&peer.session.server)
 		peer.failure = "owned connection failed"
 		return .Done
 	}
-	if peer.session.closed && adapter.quiescent(&peer.loop) {
+	if peer.session.closed && async.connection_quiescent(&peer.loop) {
 		return .Done
 	}
 	return result
@@ -445,9 +444,9 @@ peer_cancel :: proc(p: rawptr) -> async.Resume_Result {
 			peer.session.closed = true
 		}
 	}
-	adapter.abort(&peer.loop)
-	result := adapter.drive(&peer.loop)
-	if peer.session.closed && adapter.quiescent(&peer.loop) {
+	async.connection_abort(&peer.loop)
+	result := async.connection_drive(&peer.loop)
+	if peer.session.closed && async.connection_quiescent(&peer.loop) {
 		return .Done
 	}
 	return result
@@ -469,14 +468,14 @@ peer_join :: proc(peer: ^Owned_Peer) {
 
 peer_release :: proc(peer: ^Owned_Peer) {
 	error := async.destroy(&peer.runtime)
-	if error.kind != .None && error.kind != .Not_Initialized {
+	if error != nil && error != .Not_Initialized {
 		fail("owned runtime not released")
 	}
 }
 
 serve :: proc(
 	socket: net.TCP_Socket,
-	credential_store: ^store.Store,
+	certificate: ^tls.Certificate,
 	method: string,
 	status: int,
 	observed: ^Observed,
@@ -488,7 +487,8 @@ serve :: proc(
 	peer.session.method = method
 	peer.session.status = status
 	peer.session.observed = observed
-	peer.store = credential_store
+	peer.certificate = certificate
+	peer.certificates[0] = certificate
 	peer.allocator = context.allocator
 	peer.task = {
 		data      = peer,
@@ -496,24 +496,24 @@ serve :: proc(
 		on_cancel = peer_cancel,
 		on_done   = peer_done,
 	}
-	if async.init(&peer.runtime, {workers = 1, task_capacity = 1, io_capacity = 4}).kind != .None {
+	if async.init(&peer.runtime, {workers = 1, task_capacity = 1, io_capacity = 4}) != nil {
 		net.close(socket)
 		fail("owned runtime not available")
 	}
 	defer peer_release(peer)
-	if async.start(&peer.runtime).kind != .None {
+	if async.start(&peer.runtime) != nil {
 		net.close(socket)
 		peer_release(peer)
 		fail("owned runtime not started")
 	}
-	if async.register(&peer.runtime, &peer.task).kind != .None {
+	if async.register(&peer.runtime, &peer.task) != nil {
 		net.close(socket)
 		peer_release(peer)
 		fail("owned task not registered")
 	}
-	adopted: async.Error
+	adopted: async.Runtime_Error
 	peer.socket, adopted = async.adopt(&peer.runtime, &peer.task, socket)
-	if adopted.kind != .None {
+	if adopted != nil {
 		_ = async.cancel(&peer.runtime, &peer.task)
 		_ = async.wake(&peer.runtime, &peer.task)
 		peer_join(peer)
@@ -542,12 +542,14 @@ serve :: proc(
 
 run_case :: proc(
 	probe: string,
-	credential_store: ^store.Store,
+	certificate: ^tls.Certificate,
 	method: string,
 	status: int,
 	trust := false,
 	wrong_status := false,
 ) -> Case {
+	kind := "trust" if trust else "wrong-status" if wrong_status else "response"
+	fmt.printf("progress: case %s %d (%s)\n", method, status, kind)
 	observed := Observed {
 		response_error_code = "NotSent",
 	}
@@ -591,7 +593,7 @@ run_case :: proc(
 
 	if socket, accepted := accept_within(listener, PEER_TIMEOUT); accepted {
 		observed.connections += 1
-		serve(socket, credential_store, method, status, &observed)
+		serve(socket, certificate, method, status, &observed)
 	} else {
 		observed.failure = "no connection from the probe"
 	}
@@ -697,7 +699,7 @@ observation_decode :: proc(output: []u8, method: string, status: int) -> (observ
 	return
 }
 
-credential_store_load :: proc() -> ^store.Store {
+certificate_load :: proc() -> ^tls.Certificate {
 	chain, chain_error := os.read_entire_file(CERTIFICATE, context.allocator)
 	key, key_error := os.read_entire_file(PRIVATE_KEY, context.allocator)
 	if chain_error != nil || key_error != nil {
@@ -705,15 +707,11 @@ credential_store_load :: proc() -> ^store.Store {
 	}
 	defer delete(chain)
 	defer delete(key)
-	credential, credential_error := credentials.create(chain, key, {}, context.allocator)
-	if credential_error != .None {
-		fail("TLS fixture credential rejected: %v", credential_error)
+	certificate, certificate_error := tls.certificate_from_pem(chain, key, context.allocator)
+	if certificate_error != nil {
+		fail("TLS fixture certificate rejected: %v", certificate_error)
 	}
-	credential_store, store_error := store.create({}, context.allocator)
-	if store_error.kind != .None || store.replace(credential_store, &credential).kind != .None {
-		fail("TLS fixture credential not stored")
-	}
-	return credential_store
+	return certificate
 }
 
 main :: proc() {
@@ -734,25 +732,24 @@ main :: proc() {
 		fail("Usage: %s --probe <probe-binary> [--report <path>]", os.args[0])
 	}
 
-	credential_store := credential_store_load()
+	certificate := certificate_load()
 
 	cases := make([dynamic]Case, 0, 13)
 	defer delete(cases)
 	for method in ([]string{"PUT", "DELETE"}) {
 		for status in ([]int{400, 403, 503, 429, 200 if method == "PUT" else 204}) {
-			append(&cases, run_case(probe, credential_store, method, status))
+			append(&cases, run_case(probe, certificate, method, status))
 			free_all(context.temp_allocator)
 		}
-		append(&cases, run_case(probe, credential_store, method, 403, trust = true))
+		append(&cases, run_case(probe, certificate, method, 403, trust = true))
 		free_all(context.temp_allocator)
 	}
-	append(&cases, run_case(probe, credential_store, "PUT", 200, wrong_status = true))
+	append(&cases, run_case(probe, certificate, "PUT", 200, wrong_status = true))
 	free_all(context.temp_allocator)
 
-	if store.close(credential_store).kind != .None {
-		fail("TLS fixture credential still leased")
+	if tls.certificate_destroy(certificate) != nil {
+		fail("TLS fixture certificate still leased")
 	}
-	_ = store.destroy(&credential_store)
 
 	if report != "" {
 		document := Report {

@@ -19,7 +19,7 @@ import "core:odin/tokenizer"
 // Measured on the tree this check accepts. Lower these when a long procedure
 // is split. The target is 70 lines, reached by the ratchet.
 PROC_LINES_MAX_SRC :: 130
-PROC_LINES_MAX_CMD :: 151
+PROC_LINES_MAX_CMD :: 141
 
 LINE_COLUMNS_MAX :: 120
 
@@ -47,7 +47,7 @@ tidy_command :: proc(arguments: []string) -> int {
 	}
 	notes := tidy_repository(root_directory())
 	for note in notes {
-		fmt.eprintfln("%s:%d: %s", note.path, note.line, note.message)
+		complain("%s:%d: %s", note.path, note.line, note.message)
 	}
 	return 1 if len(notes) > 0 else 0
 }

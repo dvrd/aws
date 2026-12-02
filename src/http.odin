@@ -59,8 +59,8 @@ http_execute_default :: proc(request: HTTP_Request) -> ([]u8, HTTP_Result) {
 		target = target[:hash]
 	}
 	parsed, parse_error := async.http_url_parse(target)
-	if parse_error.kind != .None {
-		return nil, {error = http_refused(surf.http_error_kind(parse_error.kind))}
+	if parse_error != nil {
+		return nil, {error = http_url_refused(parse_error)}
 	}
 	method, known := http_method(request.method)
 	if !known {
@@ -196,8 +196,8 @@ s3_get_body_take :: proc(response: ^surf.Response, allocator: mem.Allocator) -> 
 // upload size and response bound, and header names and values free of CR, LF and NUL.
 http_request_validate :: proc(request: HTTP_Request) -> surf.HTTP_Error {
 	parsed, parse_error := async.http_url_parse(request.url)
-	if parse_error.kind != .None {
-		return http_refused(surf.http_error_kind(parse_error.kind))
+	if parse_error != nil {
+		return http_url_refused(parse_error)
 	}
 	if !request.allow_http && !parsed.secure {
 		return http_refused(.Insecure_URL)
@@ -239,6 +239,19 @@ http_headers_wire :: proc(headers: []HTTP_Header) -> (fields: []surf.Header, err
 
 http_refused :: proc(kind: surf.HTTP_Error_Kind) -> surf.HTTP_Error {
 	return {kind = kind, phase = .Configuration, write_effect = .Not_Sent}
+}
+
+// http_url_parse returns a union: an HTTP cause surf already classifies, or an
+// allocator error. Anything else is refused as an invalid URL.
+@(private)
+http_url_refused :: proc(error: async.HTTP_Parse_Error) -> surf.HTTP_Error {
+	if kind, is_http := error.(async.HTTP_Error); is_http {
+		return http_refused(surf.http_error_kind(kind))
+	}
+	if allocation, is_allocation := error.(mem.Allocator_Error); is_allocation {
+		return http_allocation_error(allocation)
+	}
+	return http_refused(.Invalid_URL)
 }
 
 http_allocation_error :: proc(error: mem.Allocator_Error) -> surf.HTTP_Error {

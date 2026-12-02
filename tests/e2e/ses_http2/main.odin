@@ -9,8 +9,7 @@ package main
 
 import aws "shared:aws"
 import async "shared:async"
-import credentials "shared:async/tls/credentials"
-import store "shared:async/tls/credentials/store"
+import tls "shared:async/tls"
 import "core:encoding/json"
 import "core:fmt"
 import "core:net"
@@ -70,13 +69,14 @@ port: int
 answers: [Answer]string
 
 Site :: struct {
-	task:   async.Task,
-	server: async.Server,
-	store:  ^store.Store,
-	begun:  bool,
-	ready:  sync.Sema,
-	done:   sync.Sema,
-	error:  async.Error,
+	task:         async.Task,
+	server:       async.Server,
+	certificate:  ^tls.Certificate,
+	certificates: [1]^tls.Certificate,
+	begun:        bool,
+	ready:        sync.Sema,
+	done:         sync.Sema,
+	error:        async.Error,
 }
 
 fail :: proc(format: string, args: ..any) -> ! {
@@ -94,13 +94,13 @@ handle :: proc(r: ^async.Server_Request, w: ^async.Server_Response, user: rawptr
 		}
 		count, error := async.request_body_read(r, seen.body[seen.used:])
 		seen.used += count
-		if error.kind == .Pending {
+		if error == .Pending {
 			return .Waiting
 		}
-		if error.kind == .Peer_Closed {
+		if error == .EOF {
 			break
 		}
-		if error.kind != .None {
+		if error != nil {
 			seen.failure = "request body not read"
 			return .Done
 		}
@@ -108,8 +108,8 @@ handle :: proc(r: ^async.Server_Request, w: ^async.Server_Response, user: rawptr
 	seen.requests += 1
 	request_check(r)
 	status := 400 if current == .Rejected else 200
-	headers := []async.Http_Header{{name = "content-type", value = "application/json"}}
-	if async.response_text(w, status, answers[current], headers).kind != .None {
+	headers := []async.HTTP_Header{{name = "content-type", value = "application/json"}}
+	if async.response_text(w, status, answers[current], headers) != nil {
 		seen.failure = "answer not sent"
 	}
 	return .Done
@@ -175,12 +175,12 @@ site_resume :: proc(data: rawptr) -> async.Resume_Result {
 		site.begun = true
 		config := async.Server_Config {
 			endpoint  = {net.IP4_Loopback, 0},
-			tls       = async.Accept_TLS_Config{store = site.store},
+			tls       = async.Accept_TLS_Config{certificates = site.certificates[:]},
 			protocols = {.H2},
 		}
 		site.error = async.server_begin(&site.server, &site.task, config, handle, site)
 		sync.post(&site.ready)
-		if site.error.kind != .None {
+		if site.error != nil {
 			return .Done
 		}
 	}
@@ -197,7 +197,7 @@ site_done :: proc(data: rawptr) {
 	sync.post(&site.done)
 }
 
-credential_store_load :: proc() -> ^store.Store {
+certificate_load :: proc() -> ^tls.Certificate {
 	chain, chain_error := os.read_entire_file(CERTIFICATE, context.allocator)
 	key, key_error := os.read_entire_file(PRIVATE_KEY, context.allocator)
 	if chain_error != nil || key_error != nil {
@@ -205,15 +205,11 @@ credential_store_load :: proc() -> ^store.Store {
 	}
 	defer delete(chain)
 	defer delete(key)
-	credential, credential_error := credentials.create(chain, key, {}, context.allocator)
-	if credential_error != .None {
-		fail("TLS fixture credential rejected: %v", credential_error)
+	certificate, certificate_error := tls.certificate_from_pem(chain, key, context.allocator)
+	if certificate_error != nil {
+		fail("TLS fixture certificate rejected: %v", certificate_error)
 	}
-	credential_store, store_error := store.create({}, context.allocator)
-	if store_error.kind != .None || store.replace(credential_store, &credential).kind != .None {
-		fail("TLS fixture credential not stored")
-	}
-	return credential_store
+	return certificate
 }
 
 answers_make :: proc() {
@@ -277,18 +273,21 @@ cases_run :: proc() -> bool {
 
 main :: proc() {
 	runtime: async.Runtime
-	if error := async.init(&runtime, {workers = 2, task_capacity = 64, io_capacity = 64}); error.kind != .None {
+	if error := async.init(&runtime, {workers = 2, task_capacity = 64, io_capacity = 64}); error != nil {
 		fail("runtime not available: %v", error)
 	}
-	if async.start(&runtime).kind != .None {
+	if async.start(&runtime) != nil {
 		fail("runtime not started")
 	}
 	answers_make()
 	defer answers_free()
 	site := new(Site)
 	defer free(site)
-	site.store = credential_store_load()
-	defer store.destroy(&site.store)
+	site.certificate = certificate_load()
+	site.certificates[0] = site.certificate
+	defer if tls.certificate_destroy(site.certificate) != nil {
+		fail("TLS fixture certificate not released")
+	}
 	site.task = {
 		data      = site,
 		resume    = site_resume,
@@ -297,7 +296,7 @@ main :: proc() {
 	}
 	async.spawn(&runtime, &site.task)
 	sync.wait(&site.ready)
-	if site.error.kind != .None {
+	if site.error != nil {
 		fail("owned HTTP/2 server not started: %v", site.error)
 	}
 	port = async.server_port(&site.server)
@@ -306,7 +305,7 @@ main :: proc() {
 	sync.wait(&site.done)
 	async.shutdown(&runtime)
 	async.join(&runtime)
-	if async.destroy(&runtime).kind != .None {
+	if async.destroy(&runtime) != nil {
 		fail("runtime not released")
 	}
 	fmt.printf(`{{"passed":%v,"cases":%d}}`, passed, len(CASES))

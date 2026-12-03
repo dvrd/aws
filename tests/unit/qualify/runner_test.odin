@@ -470,23 +470,31 @@ instants_need_an_explicit_zone_and_apply_it :: proc(t: ^testing.T) {
 	base, base_ok := instant_parse("2030-01-02T03:04:05Z")
 	testing.expect(t, base_ok)
 	testing.expect_value(t, time.time_to_unix(base), 1893553445)
+	// Keep this list identical to the other expiry-parser test.
 	for text in ([]string{
 		"2030-01-02T03:04:05+00:00",
+		"2030-01-02T03:04:05.1Z",
+		"2030-01-02T03:04:05.123456789Z",
 		"2030-01-02T03:04:05.123456+00:00",
+		"2030-01-02T05:04:05.25+02:00",
 		"2030-01-02T05:04:05.9+02:00",
 		"2030-01-01T22:04:05-05:00",
 	}) {
 		instant, ok := instant_parse(text)
 		testing.expect(t, ok && instant == base, text)
 	}
+	// Keep this list identical to the other expiry-parser test.
 	for text in ([]string{
 		"",
 		"invalid",
 		"2030-01-02T03:04:05",
+		"2030-01-02T03:04:05.12",
 		"2030-01-02 03:04:05Z",
 		"2030-13-02T03:04:05Z",
+		"2030-02-30T03:04:05Z",
 		"2030-01-02T03:04:05.Z",
 		"2030-01-02T03:04:05+0000",
+		"2030-01-02T03:04:05+24:00",
 		"2030-01-02T03:04:05Zjunk",
 	}) {
 		_, ok := instant_parse(text)

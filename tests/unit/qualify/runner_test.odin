@@ -471,23 +471,31 @@ instants_need_an_explicit_zone_and_apply_it :: proc(t: ^testing.T) {
 	base, base_ok := instant_parse("2030-01-02T03:04:05Z")
 	testing.expect(t, base_ok)
 	testing.expect_value(t, time.time_to_unix(base), 1893553445)
+	// Keep this list identical to the other expiry-parser test.
 	for text in ([]string{
 		"2030-01-02T03:04:05+00:00",
+		"2030-01-02T03:04:05.1Z",
+		"2030-01-02T03:04:05.123456789Z",
 		"2030-01-02T03:04:05.123456+00:00",
+		"2030-01-02T05:04:05.25+02:00",
 		"2030-01-02T05:04:05.9+02:00",
 		"2030-01-01T22:04:05-05:00",
 	}) {
 		instant, ok := instant_parse(text)
 		testing.expect(t, ok && instant == base, text)
 	}
+	// Keep this list identical to the other expiry-parser test.
 	for text in ([]string{
 		"",
 		"invalid",
 		"2030-01-02T03:04:05",
+		"2030-01-02T03:04:05.12",
 		"2030-01-02 03:04:05Z",
 		"2030-13-02T03:04:05Z",
+		"2030-02-30T03:04:05Z",
 		"2030-01-02T03:04:05.Z",
 		"2030-01-02T03:04:05+0000",
+		"2030-01-02T03:04:05+24:00",
 		"2030-01-02T03:04:05Zjunk",
 	}) {
 		_, ok := instant_parse(text)
@@ -538,8 +546,9 @@ a_leftover_policy_is_removed_by_an_unbound_plan :: proc(t: ^testing.T) {
 	write_file(state_file(&test.runner, "credential-policy.json"), "{}")
 	planned(&test)
 	testing.expect(t, !path_present(state_file(&test.runner, "credential-policy.json")))
-	_, failure := command(&test, "run")
-	testing.expect(t, failure != .Unbound_Credential_Policy)
+	value, failure := command(&test, "run")
+	testing.expect_value(t, failure, Failure.None)
+	testing.expect_value(t, phase_of(value), "COMPLETE")
 }
 
 @(test)
@@ -698,4 +707,43 @@ a_failed_credential_copy_is_not_a_temporary_environment :: proc(t: ^testing.T) {
 			testing.expect_value(t, octet, 0)
 		}
 	}
+}
+
+@(test)
+phase_gates_refuse_the_wrong_command :: proc(t: ^testing.T) {
+	test: Test
+	context.allocator = test_begin(&test, t)
+	defer test_end(&test)
+	fixture(&test, ses = true)
+	planned(&test)
+
+	refused := []struct {
+		command, phase: string,
+	}{
+		{"cleanup", "DELETE_INTENT"},
+		{"cleanup", "PUT_INTENT"},
+		{"send", "PREPARED"},
+		{"send", "PUT_VERIFIED"},
+		{"send", "COMPLETE"},
+	}
+	for item in refused {
+		state := document(&test, "state.json")
+		state["phase"] = item.phase
+		write_document(state_file(&test.runner, "state.json"), state)
+		_, failure := command(&test, item.command)
+		testing.expect_value(t, failure, Failure.Run_Requires_Review)
+		testing.expect_value(t, phase_of(document(&test, "state.json")), item.phase)
+		testing.expect_value(t, len(test.actions), 0)
+	}
+
+	state := document(&test, "state.json")
+	state["phase"] = "S3_COMPLETE"
+	write_document(state_file(&test.runner, "state.json"), state)
+	value, failure := command(&test, "send")
+	testing.expect_value(t, failure, Failure.None)
+	testing.expect_value(t, count_of(test.actions[:], "ses"), 1)
+	testing.expect_value(t, phase_of(value), "COMPLETE")
+	_, failure = command(&test, "send")
+	testing.expect_value(t, failure, Failure.Run_Requires_Review)
+	testing.expect_value(t, count_of(test.actions[:], "ses"), 1)
 }

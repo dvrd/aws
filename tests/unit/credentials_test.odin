@@ -1055,16 +1055,20 @@ credential_expiry_instants_need_a_zone_and_may_carry_a_fraction :: proc(t: ^test
 	base, base_ok := credential_instant_parse("2030-01-02T03:04:05Z")
 	testing.expect(t, base_ok)
 	testing.expect_value(t, time.time_to_unix(base), 1893553445)
+	// Keep this list identical to the other expiry-parser test.
 	for text in ([]string {
 			"2030-01-02T03:04:05+00:00",
 			"2030-01-02T03:04:05.1Z",
 			"2030-01-02T03:04:05.123456789Z",
+			"2030-01-02T03:04:05.123456+00:00",
 			"2030-01-02T05:04:05.25+02:00",
+			"2030-01-02T05:04:05.9+02:00",
 			"2030-01-01T22:04:05-05:00",
 		}) {
 		instant, ok := credential_instant_parse(text)
 		testing.expect(t, ok && instant == base, text)
 	}
+	// Keep this list identical to the other expiry-parser test.
 	for text in ([]string {
 			"",
 			"invalid",
@@ -1081,6 +1085,12 @@ credential_expiry_instants_need_a_zone_and_may_carry_a_fraction :: proc(t: ^test
 		_, ok := credential_instant_parse(text)
 		testing.expect(t, !ok, text)
 	}
+	fraction := strings.repeat("1", 50)
+	defer delete(fraction)
+	long := strings.concatenate({"2030-01-02T03:04:05.", fraction, "Z"})
+	defer delete(long)
+	_, long_ok := credential_instant_parse(long)
+	testing.expect(t, !long_ok, "a 65-byte instant")
 }
 
 @(test)

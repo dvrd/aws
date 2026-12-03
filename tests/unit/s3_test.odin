@@ -1220,6 +1220,123 @@ s3_put_file_hashes_files_larger_than_its_buffer :: proc(t: ^testing.T) {
 }
 
 @(test)
+s3_put_file_hash_matches_the_uploaded_size :: proc(t: ^testing.T) {
+	directory, error := os.make_directory_temp("", "aws-upload-*", context.allocator)
+	if !testing.expect(t, error == nil) {
+		return
+	}
+	defer delete(directory)
+	defer os.remove(directory)
+	path := fmt.aprintf("%s/body", directory)
+	defer delete(path)
+	defer os.remove(path)
+	testing.expect(t, os.write_entire_file(path, "payload") == nil)
+
+	file, open_error := os.open(path)
+	if !testing.expect(t, open_error == nil) {
+		return
+	}
+	defer os.close(file)
+
+	_, seek_error := os.seek(file, 0, .Start)
+	testing.expect(t, seek_error == nil)
+	digest, ok := s3_file_digest(file, 7)
+	testing.expect(t, ok)
+	encoded := hex.encode(digest[:], context.temp_allocator)
+	testing.expect_value(
+		t,
+		string(encoded),
+		"239f59ed55e737c77147cf55ad0c1b030b6d7ee748a7426952f9b852d5a935e5",
+	)
+
+	_, seek_error = os.seek(file, 0, .Start)
+	testing.expect(t, seek_error == nil)
+	_, grew := s3_file_digest(file, 4)
+	testing.expect(t, !grew)
+
+	_, seek_error = os.seek(file, 0, .Start)
+	testing.expect(t, seek_error == nil)
+	_, short := s3_file_digest(file, 8)
+	testing.expect(t, !short)
+
+	empty_path := fmt.aprintf("%s/empty", directory)
+	defer delete(empty_path)
+	defer os.remove(empty_path)
+	testing.expect(t, os.write_entire_file(empty_path, "") == nil)
+	empty, empty_error := os.open(empty_path)
+	if !testing.expect(t, empty_error == nil) {
+		return
+	}
+	defer os.close(empty)
+	digest, ok = s3_file_digest(empty, 0)
+	testing.expect(t, ok)
+	encoded = hex.encode(digest[:], context.temp_allocator)
+	testing.expect_value(
+		t,
+		string(encoded),
+		"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+	)
+
+	sync.mutex_lock(&aws_test_http_mutex)
+	defer sync.mutex_unlock(&aws_test_http_mutex)
+	http: S3_Bound_Hash_HTTP
+	http.t = t
+	http.refuse = true
+	s3_bound_hash_http_state = &http
+	defer s3_bound_hash_http_state = nil
+	credentials := AWS_Credentials{"fixture-key", "fixture-secret", ""}
+	config := S3_Config{bucket = "examplebucket", region = "us-east-1"}
+	directory_result := s3_put_file(
+		config,
+		credentials,
+		"key",
+		directory,
+		"text/plain",
+		http_execute = s3_bound_hash_http,
+	)
+	testing.expect_value(t, directory_result, S3_Result{error = .Invalid_Input, effect = .Not_Sent})
+	testing.expect_value(t, http.calls, 0)
+
+	http.refuse = false
+	uploaded := s3_put_file(config, credentials, "key", path, "text/plain", http_execute = s3_bound_hash_http)
+	testing.expect(t, uploaded.error == .None)
+	testing.expect_value(t, http.calls, 1)
+	testing.expect_value(t, http.upload_size, i64(7))
+	testing.expect_value(
+		t,
+		http.digest,
+		"239f59ed55e737c77147cf55ad0c1b030b6d7ee748a7426952f9b852d5a935e5",
+	)
+}
+
+S3_Bound_Hash_HTTP :: struct {
+	t:           ^testing.T,
+	calls:       int,
+	refuse:      bool,
+	upload_size: i64,
+	digest:      string,
+}
+
+// Written only by tests that hold aws_test_http_mutex.
+s3_bound_hash_http_state: ^S3_Bound_Hash_HTTP
+
+s3_bound_hash_http :: proc(request: HTTP_Request) -> ([]u8, HTTP_Result) {
+	state := s3_bound_hash_http_state
+	state.calls += 1
+	if state.refuse {
+		testing.fail(state.t)
+		return nil, {}
+	}
+	state.upload_size = request.upload_size
+	for header in request.headers {
+		if header.name == "x-amz-content-sha256" {
+			state.digest = strings.clone(header.value, context.temp_allocator)
+		}
+	}
+	return nil, {status = 200, ok = true, transport_ok = true}
+}
+
+@(test)
 request_builders_refuse_a_token_with_a_space :: proc(t: ^testing.T) {
 	config := S3_Config{bucket = "examplebucket", region = "us-east-1"}
 	credentials := AWS_Credentials{"fixture-key", "fixture-secret", "fixture-token "}
@@ -1400,25 +1517,114 @@ status_classifier_matches_the_documented_rule :: proc(t: ^testing.T) {
 
 // A response laid out the way Surf builds one: body_storage allocated with
 // context.allocator and holding payload, body a view of its first body_length bytes.
-s3_test_response :: proc(payload: string, body_length: int) -> network_client.Response {
-	storage := make([dynamic]u8, 0, 4096, context.allocator)
+// capacity is spare when it is larger than the payload; Surf still takes a view of the whole length.
+s3_test_response :: proc(payload: string, body_length: int, capacity := 4096) -> network_client.Response {
+	storage := make([dynamic]u8, 0, capacity, context.allocator)
 	append(&storage, payload)
 	return {status = 200, allocator = context.allocator, body_storage = storage, body = storage[:body_length]}
+}
+
+// Records each Free's old_size. The tracking allocator stores the size it saw at
+// allocation and will not notice a shorter free of the same pointer.
+S3_Body_Free_Log :: struct {
+	backing: mem.Allocator,
+	sizes:   [4]int,
+	count:   int,
+}
+
+s3_body_free_record :: proc(
+	data: rawptr,
+	mode: mem.Allocator_Mode,
+	size, alignment: int,
+	old_memory: rawptr,
+	old_size: int,
+	loc := #caller_location,
+) -> (
+	[]byte,
+	mem.Allocator_Error,
+) {
+	log := cast(^S3_Body_Free_Log)data
+	if mode == .Free && old_memory != nil {
+		if log.count < len(log.sizes) {
+			log.sizes[log.count] = old_size
+		}
+		log.count += 1
+	}
+	return log.backing.procedure(log.backing.data, mode, size, alignment, old_memory, old_size, loc)
 }
 
 @(test)
 s3_get_body_hand_over_frees_exactly_once :: proc(t: ^testing.T) {
 	{
-		// A whole body is taken: the caller owns Surf's storage.
-		response := s3_test_response("object bytes", len("object bytes"))
+		// Length and capacity match, so the caller frees Surf's block as it was allocated.
+		payload := "object bytes"
+		log := S3_Body_Free_Log {
+			backing = context.allocator,
+		}
+		allocator := mem.Allocator {
+			procedure = s3_body_free_record,
+			data      = &log,
+		}
+		previous := context.allocator
+		context.allocator = allocator
+		response := s3_test_response(payload, len(payload), len(payload))
+		held_len := len(response.body_storage)
+		held_cap := cap(response.body_storage)
 		storage := raw_data(response.body_storage)
-		body, ok := s3_get_body_take(&response, context.allocator)
-		testing.expect(t, ok)
-		testing.expect_value(t, string(body), "object bytes")
-		testing.expect(t, raw_data(body) == storage)
-		testing.expect(t, response.body == nil)
+		body, ok := s3_get_body_take(&response, allocator)
+		frees_after_take := log.count
+		text_ok := string(body) == payload
+		same := raw_data(body) == storage
+		cleared := response.body == nil
 		network_client.response_destroy(&response)
-		delete(body, context.allocator)
+		frees_after_destroy := log.count
+		delete(body, allocator)
+		context.allocator = previous
+		seen := log.sizes[:min(log.count, len(log.sizes))]
+		testing.expect(t, ok)
+		testing.expect_value(t, held_len, len(payload))
+		testing.expect_value(t, held_cap, len(payload))
+		testing.expect(t, text_ok)
+		testing.expect(t, same)
+		testing.expect(t, cleared)
+		testing.expect_value(t, frees_after_take, 0)
+		testing.expect_value(t, frees_after_destroy, 0)
+		testing.expectf(t, log.count == 1 && log.sizes[0] == len(payload), "frees %d %v", log.count, seen)
+	}
+	{
+		// Spare capacity is copied at the payload length; the capacity is released inside the take.
+		payload := "object bytes"
+		spare := 4096
+		log := S3_Body_Free_Log {
+			backing = context.allocator,
+		}
+		allocator := mem.Allocator {
+			procedure = s3_body_free_record,
+			data      = &log,
+		}
+		previous := context.allocator
+		context.allocator = allocator
+		response := s3_test_response(payload, len(payload), spare)
+		storage := raw_data(response.body_storage)
+		body, ok := s3_get_body_take(&response, allocator)
+		frees_after_take := log.count
+		text_ok := string(body) == payload
+		copied := raw_data(body) != storage
+		network_client.response_destroy(&response)
+		delete(body, allocator)
+		context.allocator = previous
+		seen := log.sizes[:min(log.count, len(log.sizes))]
+		testing.expect(t, ok)
+		testing.expect(t, text_ok)
+		testing.expect(t, copied)
+		testing.expect_value(t, frees_after_take, 1)
+		testing.expectf(
+			t,
+			log.count == 2 && log.sizes[0] == spare && log.sizes[1] == len(payload),
+			"frees %d %v",
+			log.count,
+			seen,
+		)
 	}
 	{
 		// A view that is not the whole buffer cannot be taken, so it is copied.
@@ -1448,35 +1654,69 @@ s3_transport_errors_say_whether_to_retry :: proc(t: ^testing.T) {
 		failure: network_client.HTTP_Error,
 		want:    S3_Error,
 	}
-	cases := []Case {
-		{{kind = .None}, .Unavailable},
-		{{kind = .Invalid_URL}, .Invalid_Input},
-		{{kind = .Insecure_URL}, .Invalid_Input},
-		{{kind = .Invalid_Config}, .Invalid_Input},
-		{{kind = .Invalid_Method}, .Invalid_Input},
-		{{kind = .Invalid_Header}, .Invalid_Input},
-		{{kind = .Reserved_Header}, .Invalid_Input},
-		{{kind = .Address_Rejected}, .Invalid_Input},
-		{{kind = .Redirect_Limit}, .Rejected},
-		{{kind = .Invalid_Redirect}, .Rejected},
-		{{kind = .Unsafe_Redirect}, .Rejected},
-		{{kind = .Body_Oversized, status = 200}, .Too_Large},
-		{{kind = .TLS_Failed, tls_error = .Unknown_CA}, .Rejected},
-		{{kind = .TLS_Failed, tls_error = .Certificate_Expired}, .Rejected},
-		{{kind = .TLS_Failed, tls_error = .Invalid_Trust_Roots}, .Invalid_Input},
-		{{kind = .TLS_Failed, tls_error = .Invalid_Server_Name}, .Invalid_Input},
-		{{kind = .TLS_Failed, tls_error = .Transport}, .Unavailable},
-		{{kind = .TLS_Failed, tls_error = .Close_Notify}, .Unavailable},
-		{{kind = .TLS_Failed}, .Unavailable},
-		{{kind = .Dial_Failed}, .Unavailable},
-		{{kind = .IO_Failed}, .Unavailable},
-		{{kind = .Deadline_Failed}, .Unavailable},
-		{{kind = .Unexpected_EOF}, .Unavailable},
-		{{kind = .Invalid_Chunk}, .Unavailable},
-		{{kind = .Allocation_Failed}, .Unavailable},
+	cases := make([dynamic]Case)
+	defer delete(cases)
+	append(
+		&cases,
+		..[]Case {
+			{{kind = .None}, .Unavailable},
+			{{kind = .Invalid_URL}, .Invalid_Input},
+			{{kind = .Insecure_URL}, .Invalid_Input},
+			{{kind = .Invalid_Config}, .Invalid_Input},
+			{{kind = .Invalid_Method}, .Invalid_Input},
+			{{kind = .Invalid_Header}, .Invalid_Input},
+			{{kind = .Reserved_Header}, .Invalid_Input},
+			{{kind = .Address_Rejected}, .Invalid_Input},
+			{{kind = .Redirect_Limit}, .Rejected},
+			{{kind = .Invalid_Redirect}, .Rejected},
+			{{kind = .Unsafe_Redirect}, .Rejected},
+			{{kind = .Body_Oversized, status = 200}, .Too_Large},
+		},
+	)
+	// Each TLS failure is named once. A new surf value fails this switch until it has an outcome.
+	for alert in network_client.TLS_Failure {
+		want: S3_Error
+		switch alert {
+		case .Invalid_Server_Name, .Invalid_Config, .Invalid_Trust_Roots, .Credential_Failed:
+			want = .Invalid_Input
+		case .Bad_Certificate, .Unsupported_Certificate, .Certificate_Revoked, .Certificate_Expired,
+		     .Certificate_Unknown, .Unknown_CA, .Protocol_Version, .Insufficient_Security:
+			want = .Rejected
+		case .None, .Invalid_State, .Client_Certificate_Unsupported, .Nonblocking_Socket,
+		     .Deadline_Unsupported, .Entropy_Unavailable, .Clock_Unavailable, .Key_Share_Failed,
+		     .Cancelled, .Limit_Exceeded, .Early_Data_Rejected, .Address_Refused,
+		     .Name_Resolution_Failed, .Close_Notify, .Unexpected_Message, .Bad_Record_Mac,
+		     .Record_Overflow, .Handshake_Failure, .Illegal_Parameter, .Access_Denied, .Decode_Error,
+		     .Decrypt_Error, .Internal_Error, .Inappropriate_Fallback, .User_Canceled,
+		     .Missing_Extension, .Unsupported_Extension, .Unrecognized_Name,
+		     .Bad_Certificate_Status_Response, .Unknown_PSK_Identity, .Certificate_Required,
+		     .General_Alert, .No_Application_Protocol, .Transport, .Allocation_Failed:
+			want = .Unavailable
+		}
+		append(&cases, Case{{kind = .TLS_Failed, tls_error = alert}, want})
 	}
+	append(
+		&cases,
+		..[]Case {
+			{{kind = .Dial_Failed}, .Unavailable},
+			{{kind = .IO_Failed}, .Unavailable},
+			{{kind = .Deadline_Failed}, .Unavailable},
+			{{kind = .Unexpected_EOF}, .Unavailable},
+			{{kind = .Invalid_Chunk}, .Unavailable},
+			{{kind = .Allocation_Failed}, .Unavailable},
+		},
+	)
 	for c in cases {
-		testing.expectf(t, s3_transport_error(c.failure) == c.want, "%v -> %v, want %v", c.failure.kind, s3_transport_error(c.failure), c.want)
+		got := s3_transport_error(c.failure)
+		testing.expectf(
+			t,
+			got == c.want,
+			"%v %v -> %v, want %v",
+			c.failure.kind,
+			c.failure.tls_error,
+			got,
+			c.want,
+		)
 	}
 }
 
@@ -1533,4 +1773,142 @@ signing_copies_the_session_token_once :: proc(t: ^testing.T) {
 		testing.expect_value(t, s3_request_header(request, "x-amz-security-token"), token)
 	}
 	testing.expect_value(t, strings.count(string(backing[:arena.offset]), token), 1)
+}
+
+WIPE_SESSION_TOKEN :: "fixture/token+value"
+
+Wipe_Probe :: struct {
+	backing: mem.Allocator,
+	frees:   int,
+	hit:     bool,
+}
+
+wipe_probe_allocate :: proc(
+	data: rawptr,
+	mode: mem.Allocator_Mode,
+	size, alignment: int,
+	old_memory: rawptr,
+	old_size: int,
+	loc := #caller_location,
+) -> (
+	[]byte,
+	mem.Allocator_Error,
+) {
+	probe := cast(^Wipe_Probe)data
+	if mode == .Free && old_memory != nil {
+		probe.frees += 1
+		if old_size > 0 {
+			window := (cast([^]byte)old_memory)[:old_size]
+			needle := WIPE_SESSION_TOKEN
+			if bytes.contains(window, transmute([]byte)needle) {
+				probe.hit = true
+			}
+		}
+	}
+	return probe.backing.procedure(probe.backing.data, mode, size, alignment, old_memory, old_size, loc)
+}
+
+Wipe_HTTP :: struct {
+	token:     string,
+	saw_token: bool,
+}
+
+// Written only by tests that hold aws_test_http_mutex.
+wipe_http_state: ^Wipe_HTTP
+
+wipe_http :: proc(request: HTTP_Request) -> ([]u8, HTTP_Result) {
+	state := wipe_http_state
+	for header in request.headers {
+		if header.name == "x-amz-security-token" && header.value == state.token {
+			state.saw_token = true
+		}
+	}
+	body: []u8
+	switch request.method {
+	case "GET":
+		body = transmute([]u8)string("ok")
+	case "POST":
+		body = transmute([]u8)string(`{"MessageId":"fixture-message"}`)
+	}
+	return body, {status = 200, ok = true, transport_ok = true}
+}
+
+wipe_arm :: proc(probe: ^Wipe_Probe, exchange: ^Wipe_HTTP) {
+	probe.frees = 0
+	probe.hit = false
+	exchange.saw_token = false
+}
+
+wipe_expect :: proc(t: ^testing.T, probe: ^Wipe_Probe, exchange: ^Wipe_HTTP, ok: bool, label: string) {
+	testing.expectf(t, ok, "%s", label)
+	testing.expectf(t, probe.frees >= 1, "%s frees %d", label, probe.frees)
+	testing.expectf(t, !probe.hit, "%s freed the session token", label)
+	testing.expectf(t, exchange.saw_token, "%s did not present the session token", label)
+}
+
+@(test)
+blocking_sends_wipe_the_session_token :: proc(t: ^testing.T) {
+	sync.mutex_lock(&aws_test_http_mutex)
+	defer sync.mutex_unlock(&aws_test_http_mutex)
+	probe := Wipe_Probe {
+		backing = context.allocator,
+	}
+	context.allocator = {
+		procedure = wipe_probe_allocate,
+		data      = &probe,
+	}
+	exchange := Wipe_HTTP {
+		token = WIPE_SESSION_TOKEN,
+	}
+	wipe_http_state = &exchange
+	defer wipe_http_state = nil
+
+	credentials := AWS_Credentials{"fixture-key", "fixture-secret", WIPE_SESSION_TOKEN}
+	config := S3_Config {
+		bucket = "examplebucket",
+		region = "us-east-1",
+	}
+	now := time.unix(1369353600, 0)
+	payload := "payload"
+
+	wipe_arm(&probe, &exchange)
+	put := s3_put(config, credentials, "key", transmute([]u8)payload, "text/plain", now, wipe_http)
+	wipe_expect(t, &probe, &exchange, put.error == .None, "put")
+
+	wipe_arm(&probe, &exchange)
+	removed := s3_delete(config, credentials, "key", now, wipe_http)
+	wipe_expect(t, &probe, &exchange, removed.error == .None, "delete")
+
+	wipe_arm(&probe, &exchange)
+	got, get_error := s3_get(config, credentials, "key", 64, now, context.allocator, wipe_http)
+	wipe_expect(t, &probe, &exchange, get_error == .None && string(got) == "ok", "get")
+
+	directory, dir_error := os.make_directory_temp("", "aws-upload-*", context.allocator)
+	if !testing.expect(t, dir_error == nil) {
+		return
+	}
+	defer delete(directory)
+	defer os.remove(directory)
+	path := fmt.aprintf("%s/body", directory)
+	defer delete(path)
+	defer os.remove(path)
+	if !testing.expect(t, os.write_entire_file(path, payload) == nil) {
+		return
+	}
+	wipe_arm(&probe, &exchange)
+	uploaded := s3_put_file(config, credentials, "key", path, "text/plain", now, wipe_http)
+	wipe_expect(t, &probe, &exchange, uploaded.error == .None, "put_file")
+
+	ses := SES_Config {
+		region    = "us-east-1",
+		sender    = "from@example.test",
+		recipient = "to@example.test",
+	}
+	wipe_arm(&probe, &exchange)
+	sent := ses_send(ses, credentials, "subject", "body", now, wipe_http)
+	wipe_expect(t, &probe, &exchange, sent == .None, "ses")
+
+	request, built := s3_put_request(config, credentials, "key", transmute([]u8)payload, "text/plain", now)
+	testing.expect(t, built)
+	testing.expect_value(t, s3_request_header(request, "x-amz-security-token"), WIPE_SESSION_TOKEN)
 }

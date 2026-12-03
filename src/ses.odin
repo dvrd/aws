@@ -3,6 +3,7 @@ package aws
 import "core:crypto/hash"
 import "core:encoding/json"
 import "core:fmt"
+import "core:mem"
 import "core:strings"
 import "core:time"
 
@@ -75,7 +76,8 @@ ses_config_valid :: proc(config: SES_Config) -> bool {
 	return true
 }
 
-// Blocks up to 15 s and allocates only in context.temp_allocator; a zero now means time.now().
+// Blocks up to 15 s. Payload and signature sit in a private arena wiped before
+// return; a zero now means time.now().
 // SES has no idempotency token, so only Unavailable (no answer) is safe to retry: any other
 // answer than 200 is Rejected, throttles included, and a 200 with a lost body is Invalid_Response.
 ses_send :: proc(
@@ -95,6 +97,17 @@ ses_send :: proc(
 	   strings.contains_any(subject, "\r\n\x00") {
 		return .Invalid_Message
 	}
+	temp: Blocking_Temp
+	bytes := HTTP_RESPONSE_LIMIT + SES_TEXT_BYTES + SES_SUBJECT_BYTES
+	bytes += len(credentials.session_token) + len(credentials.access_key) + 4096
+	if !blocking_temp_install(&temp, bytes) {
+		return .Allocation_Failed
+	}
+	defer {
+		context.temp_allocator = temp.previous
+		blocking_temp_clear(&temp)
+	}
+	context.temp_allocator = mem.arena_allocator(&temp.arena)
 	message: SES_Message
 	message.FromEmailAddress = config.sender
 	message.Destination.ToAddresses = {config.recipient}
@@ -106,12 +119,22 @@ ses_send :: proc(
 	}
 	host := fmt.tprintf("email.%s.amazonaws.com", config.region)
 	path := "/v2/email/outbound-emails"
-	headers := ses_headers(config.region, credentials, host, s3_timestamp(signing_time(now)), payload)
+	// Inlined fmt.tprintf replaces context.temp_allocator. Point it back at the
+	// private arena before the stamp, the signed headers, and the response copy.
+	context.temp_allocator = mem.arena_allocator(&temp.arena)
+	stamp, stamp_ok := s3_timestamp(signing_time(now))
+	if !stamp_ok {
+		return .Allocation_Failed
+	}
+	context.temp_allocator = mem.arena_allocator(&temp.arena)
+	headers := ses_headers(config.region, credentials, host, stamp, payload)
 	if headers == nil {
 		return .Allocation_Failed
 	}
+	url := fmt.tprintf("https://%s%s", host, path)
+	context.temp_allocator = mem.arena_allocator(&temp.arena)
 	data, result := http_execute(
-		{method = "POST", url = fmt.tprintf("https://%s%s", host, path), body = payload, headers = headers, timeout_ms = SES_TIMEOUT_MS},
+		{method = "POST", url = url, body = payload, headers = headers, timeout_ms = SES_TIMEOUT_MS},
 	)
 	// A status means SES answered: only its absence makes a retry safe.
 	if result.status == 0 {
@@ -126,6 +149,7 @@ ses_send :: proc(
 	response: struct {
 		MessageId: string,
 	}
+	context.temp_allocator = mem.arena_allocator(&temp.arena)
 	if json.unmarshal(data, &response, allocator = context.temp_allocator) != nil || response.MessageId == "" {
 		return .Invalid_Response
 	}
@@ -135,8 +159,11 @@ ses_send :: proc(
 // The signed headers of one SES send, in the order they are sent:
 // Content-Type, x-amz-date, an optional x-amz-security-token and Authorization.
 // Values other than the constant Content-Type share one buffer in
-// context.temp_allocator; nil when it cannot be had.
+// context.temp_allocator; nil when it cannot be had or the stamp is shorter than 8.
 ses_headers :: proc(region: string, credentials: AWS_Credentials, host, stamp: string, payload: []u8) -> []HTTP_Header {
+	if len(stamp) < 8 {
+		return nil
+	}
 	token := credentials.session_token
 	digest: [32]u8
 	hash.hash(.SHA256, payload, digest[:])

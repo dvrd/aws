@@ -2,6 +2,7 @@ package main
 
 import aws "shared:aws"
 import "core:encoding/json"
+import "core:mem"
 import "core:os"
 import "core:reflect"
 import "core:strings"
@@ -470,23 +471,31 @@ instants_need_an_explicit_zone_and_apply_it :: proc(t: ^testing.T) {
 	base, base_ok := instant_parse("2030-01-02T03:04:05Z")
 	testing.expect(t, base_ok)
 	testing.expect_value(t, time.time_to_unix(base), 1893553445)
+	// Keep this list identical to the other expiry-parser test.
 	for text in ([]string{
 		"2030-01-02T03:04:05+00:00",
+		"2030-01-02T03:04:05.1Z",
+		"2030-01-02T03:04:05.123456789Z",
 		"2030-01-02T03:04:05.123456+00:00",
+		"2030-01-02T05:04:05.25+02:00",
 		"2030-01-02T05:04:05.9+02:00",
 		"2030-01-01T22:04:05-05:00",
 	}) {
 		instant, ok := instant_parse(text)
 		testing.expect(t, ok && instant == base, text)
 	}
+	// Keep this list identical to the other expiry-parser test.
 	for text in ([]string{
 		"",
 		"invalid",
 		"2030-01-02T03:04:05",
+		"2030-01-02T03:04:05.12",
 		"2030-01-02 03:04:05Z",
 		"2030-13-02T03:04:05Z",
+		"2030-02-30T03:04:05Z",
 		"2030-01-02T03:04:05.Z",
 		"2030-01-02T03:04:05+0000",
+		"2030-01-02T03:04:05+24:00",
 		"2030-01-02T03:04:05Zjunk",
 	}) {
 		_, ok := instant_parse(text)
@@ -537,8 +546,9 @@ a_leftover_policy_is_removed_by_an_unbound_plan :: proc(t: ^testing.T) {
 	write_file(state_file(&test.runner, "credential-policy.json"), "{}")
 	planned(&test)
 	testing.expect(t, !path_present(state_file(&test.runner, "credential-policy.json")))
-	_, failure := command(&test, "run")
-	testing.expect(t, failure != .Unbound_Credential_Policy)
+	value, failure := command(&test, "run")
+	testing.expect_value(t, failure, Failure.None)
+	testing.expect_value(t, phase_of(value), "COMPLETE")
 }
 
 @(test)
@@ -608,4 +618,142 @@ environment_wipe_zeroes_only_the_key_material :: proc(t: ^testing.T) {
 		}
 	}
 	testing.expect_value(t, environment.variables["PATH"], "/usr/bin:/bin")
+}
+
+QUALIFY_COPY_ACCESS :: "fixture-access"
+QUALIFY_COPY_SECRET :: "fixture-secret-key"
+QUALIFY_COPY_TOKEN :: "fixture-session-token"
+
+Qualify_Copy_Probe :: struct {
+	backing:     mem.Allocator,
+	access:      int,
+	secret:      int,
+	token:       int,
+	saw_access:  bool,
+	saw_secret:  bool,
+	refused:     int,
+	access_copy: []byte,
+	secret_copy: []byte,
+}
+
+qualify_copy_variable :: proc(_: ^Runner, name: string) -> (string, bool) {
+	switch name {
+	case "AWS_ACCESS_KEY_ID":
+		return QUALIFY_COPY_ACCESS, true
+	case "AWS_SECRET_ACCESS_KEY":
+		return QUALIFY_COPY_SECRET, true
+	case "AWS_SESSION_TOKEN":
+		return QUALIFY_COPY_TOKEN, true
+	case "AWS_CREDENTIAL_EXPIRATION":
+		return "2099-01-01T00:00:00Z", true
+	}
+	return "", false
+}
+
+qualify_copy_allocate :: proc(
+	data: rawptr,
+	mode: mem.Allocator_Mode,
+	size, alignment: int,
+	old_memory: rawptr,
+	old_size: int,
+	loc := #caller_location,
+) -> (
+	[]byte,
+	mem.Allocator_Error,
+) {
+	probe := cast(^Qualify_Copy_Probe)data
+	if (mode == .Alloc || mode == .Alloc_Non_Zeroed) && size == probe.token && probe.saw_access && probe.saw_secret {
+		probe.refused += 1
+		return nil, .Out_Of_Memory
+	}
+	bytes, error := probe.backing.procedure(probe.backing.data, mode, size, alignment, old_memory, old_size, loc)
+	if error == nil && (mode == .Alloc || mode == .Alloc_Non_Zeroed) {
+		if size == probe.access && !probe.saw_access {
+			probe.saw_access = true
+			probe.access_copy = bytes
+		} else if size == probe.secret && !probe.saw_secret {
+			probe.saw_secret = true
+			probe.secret_copy = bytes
+		}
+	}
+	return bytes, error
+}
+
+@(test)
+a_failed_credential_copy_is_not_a_temporary_environment :: proc(t: ^testing.T) {
+	test: Test
+	backing := test_begin(&test, t)
+	defer test_end(&test)
+	probe := Qualify_Copy_Probe {
+		backing = backing,
+		access  = len(QUALIFY_COPY_ACCESS),
+		secret  = len(QUALIFY_COPY_SECRET),
+		token   = len(QUALIFY_COPY_TOKEN),
+	}
+	context.allocator = {
+		procedure = qualify_copy_allocate,
+		data      = &probe,
+	}
+	runner := Runner {
+		variable = qualify_copy_variable,
+	}
+	variables, _, failure := temporary_environment(&runner, nil)
+	testing.expect_value(t, failure, .System)
+	testing.expect(t, variables == nil)
+	testing.expect_value(t, probe.refused, 1)
+	for copy in ([][]byte{probe.access_copy, probe.secret_copy}) {
+		testing.expect(t, len(copy) > 0)
+		for octet in copy {
+			testing.expect_value(t, octet, 0)
+		}
+	}
+}
+
+@(test)
+phase_gates_refuse_the_wrong_command :: proc(t: ^testing.T) {
+	test: Test
+	context.allocator = test_begin(&test, t)
+	defer test_end(&test)
+	fixture(&test, ses = true)
+	planned(&test)
+
+	refused := []struct {
+		command, phase: string,
+	}{
+		{"cleanup", "DELETE_INTENT"},
+		{"cleanup", "PUT_INTENT"},
+		{"send", "PREPARED"},
+		{"send", "PUT_VERIFIED"},
+		{"send", "COMPLETE"},
+	}
+	for item in refused {
+		state := document(&test, "state.json")
+		state["phase"] = item.phase
+		write_document(state_file(&test.runner, "state.json"), state)
+		_, failure := command(&test, item.command)
+		testing.expect_value(t, failure, Failure.Run_Requires_Review)
+		testing.expect_value(t, phase_of(document(&test, "state.json")), item.phase)
+		testing.expect_value(t, len(test.actions), 0)
+	}
+
+	state := document(&test, "state.json")
+	state["phase"] = "S3_COMPLETE"
+	write_document(state_file(&test.runner, "state.json"), state)
+	value, failure := command(&test, "send")
+	testing.expect_value(t, failure, Failure.None)
+	testing.expect_value(t, count_of(test.actions[:], "ses"), 1)
+	testing.expect_value(t, phase_of(value), "COMPLETE")
+	_, failure = command(&test, "send")
+	testing.expect_value(t, failure, Failure.Run_Requires_Review)
+	testing.expect_value(t, count_of(test.actions[:], "ses"), 1)
+}
+
+@(test)
+qualification_refuses_china_and_govcloud_roles :: proc(t: ^testing.T) {
+	// role_valid concatenates the prefix. The suite fails on leaks, so this uses the temp allocator.
+	context.allocator = context.temp_allocator
+	account := "123456789012"
+	testing.expect(t, role_valid("arn:aws:iam::123456789012:role/qualification", account))
+	testing.expect(t, !role_valid("arn:aws-cn:iam::123456789012:role/qualification", account))
+	testing.expect(t, !role_valid("arn:aws-us-gov:iam::123456789012:role/qualification", account))
 }

@@ -18,8 +18,8 @@ import "core:odin/tokenizer"
 
 // Measured on the tree this check accepts. Lower these when a long procedure
 // is split. The target is 70 lines, reached by the ratchet.
-PROC_LINES_MAX_SRC :: 130
-PROC_LINES_MAX_CMD :: 141
+PROC_LINES_MAX_SRC :: 106
+PROC_LINES_MAX_CMD :: 124
 
 LINE_COLUMNS_MAX :: 120
 

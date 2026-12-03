@@ -6,6 +6,10 @@ on:
     types: [closed]
   workflow_dispatch:
 
+# A maintainer starts this workflow with a dispatch on main after the release
+# pull request merges; AGENTS.md has the commands. pull_request_target remains.
+# A dispatch whose merge is already tagged exits 0.
+
 permissions:
   contents: write
 

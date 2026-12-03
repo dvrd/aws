@@ -277,6 +277,7 @@ sender_valid :: proc(text: string) -> bool {
 }
 
 // arn:aws:iam::<account>:role/<1..64 role characters>
+// Qualification attests the commercial partition only; arn:aws-cn and arn:aws-us-gov do not match.
 role_valid :: proc(role, account: string) -> bool {
 	prefix := strings.concatenate({"arn:aws:iam::", account, ":role/"})
 	return strings.has_prefix(role, prefix) && characters_valid(role[len(prefix):], 1, 64, is_role_character)
@@ -592,7 +593,17 @@ temporary_environment :: proc(
 		if !characters_valid(value, 1, item.bound, is_printable) {
 			return nil, {}, .Temporary_Credentials_Required
 		}
-		variables[item.name] = strings.clone(value)
+		copied, copy_error := strings.clone(value)
+		if copy_error != nil {
+			for name in SECRET_VARIABLES {
+				if secret, found := variables[name]; found {
+					mem.zero_explicit(raw_data(secret), len(secret))
+				}
+			}
+			delete(variables)
+			return nil, {}, .System
+		}
+		variables[item.name] = copied
 	}
 	expiration, expiration_set := runner.variable(runner, "AWS_CREDENTIAL_EXPIRATION")
 	parsed := false
@@ -660,6 +671,7 @@ environment_credentials :: proc(
 	}
 	// The role name is compared literally; only the session name is a pattern.
 	name := role[strings.last_index_byte(role, '/') + 1:]
+	// This prefix is commercial on purpose, matching role_valid.
 	assumed := strings.concatenate({"arn:aws:sts::", account, ":assumed-role/", name, "/"})
 	arn, arn_set := text_of(identity, "Arn")
 	if !arn_set || !strings.has_prefix(arn, assumed) || !characters_valid(arn[len(assumed):], 2, 64, is_role_character) {

@@ -63,8 +63,12 @@ sigv4_sign :: proc(secret: string, input: Sigv4_Input, signature: ^[64]u8) {
 }
 
 // Writes the credential scope, YYYYMMDD/region/service/aws4_request, into builder.
+// A stamp shorter than 8 has no date; return without slicing it.
 @(private)
 sigv4_scope_write :: proc(builder: ^strings.Builder, stamp, region, service: string) {
+	if len(stamp) < 8 {
+		return
+	}
 	strings.write_string(builder, stamp[:8])
 	strings.write_byte(builder, '/')
 	strings.write_string(builder, region)

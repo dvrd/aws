@@ -11,6 +11,8 @@ The qualification runner (`cmd/qualify`) makes a finite live check of S3 GET, PU
 - The AWS CLI v2 at an absolute path that you own, passed with `--aws-cli`. Without that option the runner looks for `aws` on `PATH`. Either way the runner refuses a CLI it does not trust, and uses it to obtain the credentials.
 - Credentials that stay valid for at least 180 seconds (`TOTAL_TIME` in `cmd/qualify/runner.odin`). The runner refuses credentials that expire sooner.
 
+The runner attests commercial ARNs (`arn:aws:`). China and GovCloud role ARNs are refused.
+
 ## The resource plan
 
 The resource plan is a JSON file that names what the runner may touch. `docs/qualification.example.json` is a copy with placeholder values, and a unit test proves the runner accepts its shape. The fields are:
@@ -36,6 +38,11 @@ task qualify:probe
 ```
 
 Plan the run. `--binary` must be an absolute path to a file you own; the runner copies it into the state directory. `--allow-write` enables PUT and DELETE. `--ses-sender` needs `--allow-write` and `--ses-identity-verified`.
+
+`--state-dir` must be an absolute path. The runner creates the directory when
+it is missing, with mode `0700`. A directory you create yourself must already
+be mode `0700` and owned by you. A relative path, or a directory other users
+can read, is refused.
 
 ```
 task qualify -- plan --state-dir DIR --resource-plan FILE --binary "$PWD/build/probe" \

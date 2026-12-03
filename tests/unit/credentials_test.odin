@@ -1055,16 +1055,20 @@ credential_expiry_instants_need_a_zone_and_may_carry_a_fraction :: proc(t: ^test
 	base, base_ok := credential_instant_parse("2030-01-02T03:04:05Z")
 	testing.expect(t, base_ok)
 	testing.expect_value(t, time.time_to_unix(base), 1893553445)
+	// Keep this list identical to the other expiry-parser test.
 	for text in ([]string {
 			"2030-01-02T03:04:05+00:00",
 			"2030-01-02T03:04:05.1Z",
 			"2030-01-02T03:04:05.123456789Z",
+			"2030-01-02T03:04:05.123456+00:00",
 			"2030-01-02T05:04:05.25+02:00",
+			"2030-01-02T05:04:05.9+02:00",
 			"2030-01-01T22:04:05-05:00",
 		}) {
 		instant, ok := credential_instant_parse(text)
 		testing.expect(t, ok && instant == base, text)
 	}
+	// Keep this list identical to the other expiry-parser test.
 	for text in ([]string {
 			"",
 			"invalid",
@@ -1081,6 +1085,12 @@ credential_expiry_instants_need_a_zone_and_may_carry_a_fraction :: proc(t: ^test
 		_, ok := credential_instant_parse(text)
 		testing.expect(t, !ok, text)
 	}
+	fraction := strings.repeat("1", 50)
+	defer delete(fraction)
+	long := strings.concatenate({"2030-01-02T03:04:05.", fraction, "Z"})
+	defer delete(long)
+	_, long_ok := credential_instant_parse(long)
+	testing.expect(t, !long_ok, "a 65-byte instant")
 }
 
 @(test)
@@ -2276,4 +2286,97 @@ refresher_stops_while_a_refresh_is_blocked :: proc(t: ^testing.T) {
 	testing.expect(t, refresher.thread == nil)
 	testing.expect_value(t, http.calls, 1)
 	testing.expect_value(t, credential_cache_destroy(&cache).kind, Credential_Error_Kind.None)
+}
+
+CREDENTIAL_COPY_ACCESS :: "fixture-access"
+CREDENTIAL_COPY_SECRET :: "fixture-secret-key"
+CREDENTIAL_COPY_TOKEN :: "fixture-session-token"
+
+// credential_resolve clones each value on the temp allocator before
+// aws_credentials_with_http copies it. Fail that second token-sized copy,
+// after the access key and secret copies have succeeded.
+Credential_Copy_Fail :: struct {
+	backing: mem.Allocator,
+	token:   int,
+	seen:    int,
+	smaller: int,
+	refused: int,
+	copies:  [2][]byte,
+}
+
+credential_copy_fail_allocate :: proc(
+	data: rawptr,
+	mode: mem.Allocator_Mode,
+	size, alignment: int,
+	old_memory: rawptr,
+	old_size: int,
+	loc := #caller_location,
+) -> (
+	[]byte,
+	mem.Allocator_Error,
+) {
+	probe := cast(^Credential_Copy_Fail)data
+	if mode == .Alloc || mode == .Alloc_Non_Zeroed {
+		if size == probe.token {
+			probe.seen += 1
+			if probe.seen > 1 && probe.smaller >= 2 {
+				probe.refused += 1
+				return nil, .Out_Of_Memory
+			}
+		} else if probe.seen >= 1 && size > 0 && size < probe.token {
+			bytes, error := probe.backing.procedure(
+				probe.backing.data,
+				mode,
+				size,
+				alignment,
+				old_memory,
+				old_size,
+				loc,
+			)
+			if error == nil && probe.smaller < len(probe.copies) {
+				probe.copies[probe.smaller] = bytes
+			}
+			if error == nil {
+				probe.smaller += 1
+			}
+			return bytes, error
+		}
+	}
+	return probe.backing.procedure(probe.backing.data, mode, size, alignment, old_memory, old_size, loc)
+}
+
+@(test)
+aws_credentials_reports_failure_when_a_copy_fails :: proc(t: ^testing.T) {
+	saved := credential_test_env_push()
+	defer credential_test_env_pop(saved)
+	testing.expect(t, os.set_env("AWS_ACCESS_KEY_ID", CREDENTIAL_COPY_ACCESS) == nil)
+	testing.expect(t, os.set_env("AWS_SECRET_ACCESS_KEY", CREDENTIAL_COPY_SECRET) == nil)
+	testing.expect(t, os.set_env("AWS_SESSION_TOKEN", CREDENTIAL_COPY_TOKEN) == nil)
+	probe := Credential_Copy_Fail {
+		backing = context.temp_allocator,
+		token   = len(CREDENTIAL_COPY_TOKEN),
+	}
+	previous := context.temp_allocator
+	context.temp_allocator = {
+		procedure = credential_copy_fail_allocate,
+		data      = &probe,
+	}
+	defer context.temp_allocator = previous
+	http := Credential_Test_HTTP{}
+	credential_test_http_state = &http
+	defer credential_test_http_state = nil
+	credentials, ok := aws_credentials_with_http(credential_test_http)
+	testing.expect(t, !ok)
+	testing.expect_value(t, http.calls, 0)
+	testing.expect_value(t, credentials.access_key, "")
+	testing.expect_value(t, credentials.secret_key, "")
+	testing.expect_value(t, credentials.session_token, "")
+	testing.expect_value(t, probe.refused, 1)
+	testing.expect_value(t, probe.smaller, 2)
+	for copy in probe.copies {
+		testing.expect(t, len(copy) > 0)
+		for octet in copy {
+			testing.expect_value(t, octet, 0)
+		}
+	}
 }

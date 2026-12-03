@@ -609,3 +609,42 @@ environment_wipe_zeroes_only_the_key_material :: proc(t: ^testing.T) {
 	}
 	testing.expect_value(t, environment.variables["PATH"], "/usr/bin:/bin")
 }
+
+@(test)
+phase_gates_refuse_the_wrong_command :: proc(t: ^testing.T) {
+	test: Test
+	context.allocator = test_begin(&test, t)
+	defer test_end(&test)
+	fixture(&test, ses = true)
+	planned(&test)
+
+	refused := []struct {
+		command, phase: string,
+	}{
+		{"cleanup", "DELETE_INTENT"},
+		{"cleanup", "PUT_INTENT"},
+		{"send", "PREPARED"},
+		{"send", "PUT_VERIFIED"},
+		{"send", "COMPLETE"},
+	}
+	for item in refused {
+		state := document(&test, "state.json")
+		state["phase"] = item.phase
+		write_document(state_file(&test.runner, "state.json"), state)
+		_, failure := command(&test, item.command)
+		testing.expect_value(t, failure, Failure.Run_Requires_Review)
+		testing.expect_value(t, phase_of(document(&test, "state.json")), item.phase)
+		testing.expect_value(t, len(test.actions), 0)
+	}
+
+	state := document(&test, "state.json")
+	state["phase"] = "S3_COMPLETE"
+	write_document(state_file(&test.runner, "state.json"), state)
+	value, failure := command(&test, "send")
+	testing.expect_value(t, failure, Failure.None)
+	testing.expect_value(t, count_of(test.actions[:], "ses"), 1)
+	testing.expect_value(t, phase_of(value), "COMPLETE")
+	_, failure = command(&test, "send")
+	testing.expect_value(t, failure, Failure.Run_Requires_Review)
+	testing.expect_value(t, count_of(test.actions[:], "ses"), 1)
+}

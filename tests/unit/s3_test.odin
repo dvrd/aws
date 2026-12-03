@@ -1565,35 +1565,69 @@ s3_transport_errors_say_whether_to_retry :: proc(t: ^testing.T) {
 		failure: network_client.HTTP_Error,
 		want:    S3_Error,
 	}
-	cases := []Case {
-		{{kind = .None}, .Unavailable},
-		{{kind = .Invalid_URL}, .Invalid_Input},
-		{{kind = .Insecure_URL}, .Invalid_Input},
-		{{kind = .Invalid_Config}, .Invalid_Input},
-		{{kind = .Invalid_Method}, .Invalid_Input},
-		{{kind = .Invalid_Header}, .Invalid_Input},
-		{{kind = .Reserved_Header}, .Invalid_Input},
-		{{kind = .Address_Rejected}, .Invalid_Input},
-		{{kind = .Redirect_Limit}, .Rejected},
-		{{kind = .Invalid_Redirect}, .Rejected},
-		{{kind = .Unsafe_Redirect}, .Rejected},
-		{{kind = .Body_Oversized, status = 200}, .Too_Large},
-		{{kind = .TLS_Failed, tls_error = .Unknown_CA}, .Rejected},
-		{{kind = .TLS_Failed, tls_error = .Certificate_Expired}, .Rejected},
-		{{kind = .TLS_Failed, tls_error = .Invalid_Trust_Roots}, .Invalid_Input},
-		{{kind = .TLS_Failed, tls_error = .Invalid_Server_Name}, .Invalid_Input},
-		{{kind = .TLS_Failed, tls_error = .Transport}, .Unavailable},
-		{{kind = .TLS_Failed, tls_error = .Close_Notify}, .Unavailable},
-		{{kind = .TLS_Failed}, .Unavailable},
-		{{kind = .Dial_Failed}, .Unavailable},
-		{{kind = .IO_Failed}, .Unavailable},
-		{{kind = .Deadline_Failed}, .Unavailable},
-		{{kind = .Unexpected_EOF}, .Unavailable},
-		{{kind = .Invalid_Chunk}, .Unavailable},
-		{{kind = .Allocation_Failed}, .Unavailable},
+	cases := make([dynamic]Case)
+	defer delete(cases)
+	append(
+		&cases,
+		..[]Case {
+			{{kind = .None}, .Unavailable},
+			{{kind = .Invalid_URL}, .Invalid_Input},
+			{{kind = .Insecure_URL}, .Invalid_Input},
+			{{kind = .Invalid_Config}, .Invalid_Input},
+			{{kind = .Invalid_Method}, .Invalid_Input},
+			{{kind = .Invalid_Header}, .Invalid_Input},
+			{{kind = .Reserved_Header}, .Invalid_Input},
+			{{kind = .Address_Rejected}, .Invalid_Input},
+			{{kind = .Redirect_Limit}, .Rejected},
+			{{kind = .Invalid_Redirect}, .Rejected},
+			{{kind = .Unsafe_Redirect}, .Rejected},
+			{{kind = .Body_Oversized, status = 200}, .Too_Large},
+		},
+	)
+	// Each TLS failure is named once. A new surf value fails this switch until it has an outcome.
+	for alert in network_client.TLS_Failure {
+		want: S3_Error
+		switch alert {
+		case .Invalid_Server_Name, .Invalid_Config, .Invalid_Trust_Roots, .Credential_Failed:
+			want = .Invalid_Input
+		case .Bad_Certificate, .Unsupported_Certificate, .Certificate_Revoked, .Certificate_Expired,
+		     .Certificate_Unknown, .Unknown_CA, .Protocol_Version, .Insufficient_Security:
+			want = .Rejected
+		case .None, .Invalid_State, .Client_Certificate_Unsupported, .Nonblocking_Socket,
+		     .Deadline_Unsupported, .Entropy_Unavailable, .Clock_Unavailable, .Key_Share_Failed,
+		     .Cancelled, .Limit_Exceeded, .Early_Data_Rejected, .Address_Refused,
+		     .Name_Resolution_Failed, .Close_Notify, .Unexpected_Message, .Bad_Record_Mac,
+		     .Record_Overflow, .Handshake_Failure, .Illegal_Parameter, .Access_Denied, .Decode_Error,
+		     .Decrypt_Error, .Internal_Error, .Inappropriate_Fallback, .User_Canceled,
+		     .Missing_Extension, .Unsupported_Extension, .Unrecognized_Name,
+		     .Bad_Certificate_Status_Response, .Unknown_PSK_Identity, .Certificate_Required,
+		     .General_Alert, .No_Application_Protocol, .Transport, .Allocation_Failed:
+			want = .Unavailable
+		}
+		append(&cases, Case{{kind = .TLS_Failed, tls_error = alert}, want})
 	}
+	append(
+		&cases,
+		..[]Case {
+			{{kind = .Dial_Failed}, .Unavailable},
+			{{kind = .IO_Failed}, .Unavailable},
+			{{kind = .Deadline_Failed}, .Unavailable},
+			{{kind = .Unexpected_EOF}, .Unavailable},
+			{{kind = .Invalid_Chunk}, .Unavailable},
+			{{kind = .Allocation_Failed}, .Unavailable},
+		},
+	)
 	for c in cases {
-		testing.expectf(t, s3_transport_error(c.failure) == c.want, "%v -> %v, want %v", c.failure.kind, s3_transport_error(c.failure), c.want)
+		got := s3_transport_error(c.failure)
+		testing.expectf(
+			t,
+			got == c.want,
+			"%v %v -> %v, want %v",
+			c.failure.kind,
+			c.failure.tls_error,
+			got,
+			c.want,
+		)
 	}
 }
 

@@ -4,6 +4,7 @@ import "core:crypto/hash"
 import "core:encoding/hex"
 import "core:fmt"
 import "core:io"
+import "core:mem"
 import "core:os"
 import "core:strings"
 import "core:sync"
@@ -309,6 +310,40 @@ s3_put_file :: proc(
 	)
 }
 
+// Private scratch for one blocking send. The arena stays in this struct so
+// arena_allocator's pointer remains valid. context is passed by value, so the
+// caller assigns temp_allocator after install and restores it before clear.
+// clear still restores, zeroes, then deletes.
+@(private)
+Blocking_Temp :: struct {
+	backing:  []byte,
+	arena:    mem.Arena,
+	previous: mem.Allocator,
+}
+
+@(private)
+blocking_temp_install :: proc(temp: ^Blocking_Temp, bytes: int) -> bool {
+	backing, allocation_error := make([]byte, bytes)
+	if allocation_error != nil {
+		return false
+	}
+	mem.arena_init(&temp.arena, backing)
+	temp.backing = backing
+	temp.previous = context.temp_allocator
+	context.temp_allocator = mem.arena_allocator(&temp.arena)
+	return true
+}
+
+@(private)
+blocking_temp_clear :: proc(temp: ^Blocking_Temp) {
+	context.temp_allocator = temp.previous
+	if temp.backing != nil {
+		mem.zero_explicit(raw_data(temp.backing), len(temp.backing))
+		delete(temp.backing)
+		temp.backing = nil
+	}
+}
+
 // Blocks until S3 answers or 15 s pass. On an event loop, use s3_delete_request.
 s3_delete :: proc(
 	config: S3_Config,
@@ -346,6 +381,25 @@ s3_object_request_at :: proc(
 	if http_execute == nil || file != nil && file_digest == "" {
 		return {error = .Invalid_Input, effect = .Not_Sent}
 	}
+	temp: Blocking_Temp
+	bytes := HTTP_RESPONSE_LIMIT
+	bytes += len(credentials.session_token)
+	bytes += len(credentials.access_key)
+	bytes += len(key)
+	bytes += len(config.bucket)
+	bytes += len(config.region)
+	bytes += len(config.endpoint)
+	bytes += len(content_type)
+	bytes += S3_TIMESTAMP_BYTES_MAX
+	bytes += 4096
+	if !blocking_temp_install(&temp, bytes) {
+		return {error = .Invalid_Input, effect = .Not_Sent}
+	}
+	defer {
+		context.temp_allocator = temp.previous
+		blocking_temp_clear(&temp)
+	}
+	context.temp_allocator = mem.arena_allocator(&temp.arena)
 	url, headers, signed := s3_object_sign(
 		config,
 		credentials,
@@ -950,6 +1004,23 @@ s3_get :: proc(
 	   bytes_max > S3_GET_BYTES_MAX {
 		return nil, .Invalid_Input
 	}
+	temp: Blocking_Temp
+	bytes := len(credentials.session_token)
+	bytes += len(credentials.access_key)
+	bytes += len(key)
+	bytes += len(config.bucket)
+	bytes += len(config.region)
+	bytes += len(config.endpoint)
+	bytes += S3_TIMESTAMP_BYTES_MAX
+	bytes += 4096
+	if !blocking_temp_install(&temp, bytes) {
+		return nil, .Invalid_Input
+	}
+	defer {
+		context.temp_allocator = temp.previous
+		blocking_temp_clear(&temp)
+	}
+	context.temp_allocator = mem.arena_allocator(&temp.arena)
 	url, headers, signed := s3_object_sign(
 		config,
 		credentials,

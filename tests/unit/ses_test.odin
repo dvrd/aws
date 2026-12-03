@@ -57,6 +57,10 @@ ses_operation_uses_injected_http_and_preserves_outcomes :: proc(t: ^testing.T) {
 	testing.expect_value(t, state.calls, 5)
 
 	ses_validation = {}
+	defer {
+		delete(ses_validation.token)
+		ses_validation.token = ""
+	}
 	tokened := AWS_Credentials{"fixture-key", "fixture-secret", "fixture-token"}
 	testing.expect_value(t, ses_send(config, tokened, "subject", "body", time.Time{}, ses_validation_http), .None)
 	testing.expect_value(t, ses_validation.calls, 1)
@@ -75,7 +79,8 @@ ses_validation_http :: proc(request: HTTP_Request) -> ([]u8, HTTP_Result) {
 	ses_validation.calls += 1
 	for header in request.headers {
 		if header.name == "x-amz-security-token" {
-			ses_validation.token = strings.clone(header.value, context.temp_allocator)
+			delete(ses_validation.token)
+			ses_validation.token = strings.clone(header.value, context.allocator)
 		}
 	}
 	return transmute([]u8)string(`{"MessageId":"m"}`), {status = 200, ok = true, transport_ok = true}
@@ -184,7 +189,8 @@ ses_hardening_mutex: sync.Mutex
 ses_hardening_http :: proc(request: HTTP_Request) -> ([]u8, HTTP_Result) {
 	for header in request.headers {
 		if header.name == "x-amz-date" {
-			ses_hardening.date = strings.clone(header.value, context.temp_allocator)
+			delete(ses_hardening.date)
+			ses_hardening.date = strings.clone(header.value, context.allocator)
 		}
 	}
 	return transmute([]u8)string(`{"MessageId":"fixture-message"}`), {status = ses_hardening.status, ok = ses_hardening.status == 200, transport_ok = true}
@@ -202,8 +208,13 @@ ses_signs_with_the_current_time_and_treats_every_answer_as_acknowledged :: proc(
 	}
 	before, before_ok := s3_timestamp(time.now())
 	testing.expect(t, before_ok)
+	delete(ses_hardening.date)
 	ses_hardening = {
 		status = 200,
+	}
+	defer {
+		delete(ses_hardening.date)
+		ses_hardening.date = ""
 	}
 	testing.expect_value(
 		t,

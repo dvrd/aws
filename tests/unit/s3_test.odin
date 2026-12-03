@@ -1651,3 +1651,141 @@ signing_copies_the_session_token_once :: proc(t: ^testing.T) {
 	}
 	testing.expect_value(t, strings.count(string(backing[:arena.offset]), token), 1)
 }
+
+WIPE_SESSION_TOKEN :: "fixture/token+value"
+
+Wipe_Probe :: struct {
+	backing: mem.Allocator,
+	frees:   int,
+	hit:     bool,
+}
+
+wipe_probe_allocate :: proc(
+	data: rawptr,
+	mode: mem.Allocator_Mode,
+	size, alignment: int,
+	old_memory: rawptr,
+	old_size: int,
+	loc := #caller_location,
+) -> (
+	[]byte,
+	mem.Allocator_Error,
+) {
+	probe := cast(^Wipe_Probe)data
+	if mode == .Free && old_memory != nil {
+		probe.frees += 1
+		if old_size > 0 {
+			window := (cast([^]byte)old_memory)[:old_size]
+			needle := WIPE_SESSION_TOKEN
+			if bytes.contains(window, transmute([]byte)needle) {
+				probe.hit = true
+			}
+		}
+	}
+	return probe.backing.procedure(probe.backing.data, mode, size, alignment, old_memory, old_size, loc)
+}
+
+Wipe_HTTP :: struct {
+	token:     string,
+	saw_token: bool,
+}
+
+// Written only by tests that hold aws_test_http_mutex.
+wipe_http_state: ^Wipe_HTTP
+
+wipe_http :: proc(request: HTTP_Request) -> ([]u8, HTTP_Result) {
+	state := wipe_http_state
+	for header in request.headers {
+		if header.name == "x-amz-security-token" && header.value == state.token {
+			state.saw_token = true
+		}
+	}
+	body: []u8
+	switch request.method {
+	case "GET":
+		body = transmute([]u8)string("ok")
+	case "POST":
+		body = transmute([]u8)string(`{"MessageId":"fixture-message"}`)
+	}
+	return body, {status = 200, ok = true, transport_ok = true}
+}
+
+wipe_arm :: proc(probe: ^Wipe_Probe, exchange: ^Wipe_HTTP) {
+	probe.frees = 0
+	probe.hit = false
+	exchange.saw_token = false
+}
+
+wipe_expect :: proc(t: ^testing.T, probe: ^Wipe_Probe, exchange: ^Wipe_HTTP, ok: bool, label: string) {
+	testing.expectf(t, ok, "%s", label)
+	testing.expectf(t, probe.frees >= 1, "%s frees %d", label, probe.frees)
+	testing.expectf(t, !probe.hit, "%s freed the session token", label)
+	testing.expectf(t, exchange.saw_token, "%s did not present the session token", label)
+}
+
+@(test)
+blocking_sends_wipe_the_session_token :: proc(t: ^testing.T) {
+	sync.mutex_lock(&aws_test_http_mutex)
+	defer sync.mutex_unlock(&aws_test_http_mutex)
+	probe := Wipe_Probe {
+		backing = context.allocator,
+	}
+	context.allocator = {
+		procedure = wipe_probe_allocate,
+		data      = &probe,
+	}
+	exchange := Wipe_HTTP {
+		token = WIPE_SESSION_TOKEN,
+	}
+	wipe_http_state = &exchange
+	defer wipe_http_state = nil
+
+	credentials := AWS_Credentials{"fixture-key", "fixture-secret", WIPE_SESSION_TOKEN}
+	config := S3_Config {
+		bucket = "examplebucket",
+		region = "us-east-1",
+	}
+	now := time.unix(1369353600, 0)
+	payload := "payload"
+
+	wipe_arm(&probe, &exchange)
+	put := s3_put(config, credentials, "key", transmute([]u8)payload, "text/plain", now, wipe_http)
+	wipe_expect(t, &probe, &exchange, put.error == .None, "put")
+
+	wipe_arm(&probe, &exchange)
+	removed := s3_delete(config, credentials, "key", now, wipe_http)
+	wipe_expect(t, &probe, &exchange, removed.error == .None, "delete")
+
+	wipe_arm(&probe, &exchange)
+	got, get_error := s3_get(config, credentials, "key", 64, now, context.allocator, wipe_http)
+	wipe_expect(t, &probe, &exchange, get_error == .None && string(got) == "ok", "get")
+
+	directory, dir_error := os.make_directory_temp("", "aws-upload-*", context.allocator)
+	if !testing.expect(t, dir_error == nil) {
+		return
+	}
+	defer delete(directory)
+	defer os.remove(directory)
+	path := fmt.aprintf("%s/body", directory)
+	defer delete(path)
+	defer os.remove(path)
+	if !testing.expect(t, os.write_entire_file(path, payload) == nil) {
+		return
+	}
+	wipe_arm(&probe, &exchange)
+	uploaded := s3_put_file(config, credentials, "key", path, "text/plain", now, wipe_http)
+	wipe_expect(t, &probe, &exchange, uploaded.error == .None, "put_file")
+
+	ses := SES_Config {
+		region    = "us-east-1",
+		sender    = "from@example.test",
+		recipient = "to@example.test",
+	}
+	wipe_arm(&probe, &exchange)
+	sent := ses_send(ses, credentials, "subject", "body", now, wipe_http)
+	wipe_expect(t, &probe, &exchange, sent == .None, "ses")
+
+	request, built := s3_put_request(config, credentials, "key", transmute([]u8)payload, "text/plain", now)
+	testing.expect(t, built)
+	testing.expect_value(t, s3_request_header(request, "x-amz-security-token"), WIPE_SESSION_TOKEN)
+}

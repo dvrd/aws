@@ -1220,6 +1220,123 @@ s3_put_file_hashes_files_larger_than_its_buffer :: proc(t: ^testing.T) {
 }
 
 @(test)
+s3_put_file_hash_matches_the_uploaded_size :: proc(t: ^testing.T) {
+	directory, error := os.make_directory_temp("", "aws-upload-*", context.allocator)
+	if !testing.expect(t, error == nil) {
+		return
+	}
+	defer delete(directory)
+	defer os.remove(directory)
+	path := fmt.aprintf("%s/body", directory)
+	defer delete(path)
+	defer os.remove(path)
+	testing.expect(t, os.write_entire_file(path, "payload") == nil)
+
+	file, open_error := os.open(path)
+	if !testing.expect(t, open_error == nil) {
+		return
+	}
+	defer os.close(file)
+
+	_, seek_error := os.seek(file, 0, .Start)
+	testing.expect(t, seek_error == nil)
+	digest, ok := s3_file_digest(file, 7)
+	testing.expect(t, ok)
+	encoded := hex.encode(digest[:], context.temp_allocator)
+	testing.expect_value(
+		t,
+		string(encoded),
+		"239f59ed55e737c77147cf55ad0c1b030b6d7ee748a7426952f9b852d5a935e5",
+	)
+
+	_, seek_error = os.seek(file, 0, .Start)
+	testing.expect(t, seek_error == nil)
+	_, grew := s3_file_digest(file, 4)
+	testing.expect(t, !grew)
+
+	_, seek_error = os.seek(file, 0, .Start)
+	testing.expect(t, seek_error == nil)
+	_, short := s3_file_digest(file, 8)
+	testing.expect(t, !short)
+
+	empty_path := fmt.aprintf("%s/empty", directory)
+	defer delete(empty_path)
+	defer os.remove(empty_path)
+	testing.expect(t, os.write_entire_file(empty_path, "") == nil)
+	empty, empty_error := os.open(empty_path)
+	if !testing.expect(t, empty_error == nil) {
+		return
+	}
+	defer os.close(empty)
+	digest, ok = s3_file_digest(empty, 0)
+	testing.expect(t, ok)
+	encoded = hex.encode(digest[:], context.temp_allocator)
+	testing.expect_value(
+		t,
+		string(encoded),
+		"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+	)
+
+	sync.mutex_lock(&aws_test_http_mutex)
+	defer sync.mutex_unlock(&aws_test_http_mutex)
+	http: S3_Bound_Hash_HTTP
+	http.t = t
+	http.refuse = true
+	s3_bound_hash_http_state = &http
+	defer s3_bound_hash_http_state = nil
+	credentials := AWS_Credentials{"fixture-key", "fixture-secret", ""}
+	config := S3_Config{bucket = "examplebucket", region = "us-east-1"}
+	directory_result := s3_put_file(
+		config,
+		credentials,
+		"key",
+		directory,
+		"text/plain",
+		http_execute = s3_bound_hash_http,
+	)
+	testing.expect_value(t, directory_result, S3_Result{error = .Invalid_Input, effect = .Not_Sent})
+	testing.expect_value(t, http.calls, 0)
+
+	http.refuse = false
+	uploaded := s3_put_file(config, credentials, "key", path, "text/plain", http_execute = s3_bound_hash_http)
+	testing.expect(t, uploaded.error == .None)
+	testing.expect_value(t, http.calls, 1)
+	testing.expect_value(t, http.upload_size, i64(7))
+	testing.expect_value(
+		t,
+		http.digest,
+		"239f59ed55e737c77147cf55ad0c1b030b6d7ee748a7426952f9b852d5a935e5",
+	)
+}
+
+S3_Bound_Hash_HTTP :: struct {
+	t:           ^testing.T,
+	calls:       int,
+	refuse:      bool,
+	upload_size: i64,
+	digest:      string,
+}
+
+// Written only by tests that hold aws_test_http_mutex.
+s3_bound_hash_http_state: ^S3_Bound_Hash_HTTP
+
+s3_bound_hash_http :: proc(request: HTTP_Request) -> ([]u8, HTTP_Result) {
+	state := s3_bound_hash_http_state
+	state.calls += 1
+	if state.refuse {
+		testing.fail(state.t)
+		return nil, {}
+	}
+	state.upload_size = request.upload_size
+	for header in request.headers {
+		if header.name == "x-amz-content-sha256" {
+			state.digest = strings.clone(header.value, context.temp_allocator)
+		}
+	}
+	return nil, {status = 200, ok = true, transport_ok = true}
+}
+
+@(test)
 request_builders_refuse_a_token_with_a_space :: proc(t: ^testing.T) {
 	config := S3_Config{bucket = "examplebucket", region = "us-east-1"}
 	credentials := AWS_Credentials{"fixture-key", "fixture-secret", "fixture-token "}

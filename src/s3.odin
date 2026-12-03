@@ -225,6 +225,45 @@ s3_put :: proc(
 	)
 }
 
+// The PUT sends this many bytes. Hashing a longer or shorter read would sign a
+// body S3 will not receive.
+@(private)
+s3_file_digest :: proc(file: ^os.File, size: i64) -> (digest: [32]byte, ok: bool) {
+	if size < 0 {
+		return
+	}
+	hasher: hash.Context
+	hash.init(&hasher, .SHA256)
+	buffer: [64 * 1024]byte
+	hashed := i64(0)
+	for hashed < size {
+		want := int(min(size - hashed, i64(len(buffer))))
+		n, read_error := os.read(file, buffer[:want])
+		if read_error != nil && read_error != io.Error.EOF {
+			return
+		}
+		if n <= 0 || n > want {
+			return
+		}
+		hash.update(&hasher, buffer[:n])
+		hashed += i64(n)
+		if read_error == io.Error.EOF {
+			break
+		}
+	}
+	if hashed != size {
+		return
+	}
+	extra: [1]byte
+	n, probe_error := os.read(file, extra[:])
+	if probe_error != nil && probe_error != io.Error.EOF || n > 0 {
+		return
+	}
+	hash.final(&hasher, digest[:])
+	ok = true
+	return
+}
+
 // Streams a file through a fixed buffer; an unreadable file is Invalid_Input. Blocks while
 // it hashes the file and then up to 120 s, with no request builder: run it on a worker.
 s3_put_file :: proc(
@@ -239,25 +278,19 @@ s3_put_file :: proc(
 		return {error = .Invalid_Input, effect = .Not_Sent}
 	}
 	defer os.close(file)
-	size, size_error := os.file_size(file)
-	if size_error != nil {
+	// A device or directory has no fixed body the PUT can send unchanged.
+	info, stat_error := os.fstat(file, context.allocator)
+	if stat_error != nil {
 		return {error = .Invalid_Input, effect = .Not_Sent}
 	}
-	hasher: hash.Context
-	hash.init(&hasher, .SHA256)
-	buffer: [64 * 1024]byte
-	for {
-		n, read_error := os.read(file, buffer[:])
-		if read_error != nil && read_error != io.Error.EOF {
-			return {error = .Invalid_Input, effect = .Not_Sent}
-		}
-		if n == 0 {
-			break
-		}
-		hash.update(&hasher, buffer[:n])
+	defer os.file_info_delete(info, context.allocator)
+	if info.type != .Regular || info.size < 0 {
+		return {error = .Invalid_Input, effect = .Not_Sent}
 	}
-	digest: [32]byte
-	hash.final(&hasher, digest[:])
+	digest, hashed := s3_file_digest(file, info.size)
+	if !hashed {
+		return {error = .Invalid_Input, effect = .Not_Sent}
+	}
 	if _, seek_error := os.seek(file, 0, .Start); seek_error != nil {
 		return {error = .Invalid_Input, effect = .Not_Sent}
 	}
@@ -270,7 +303,7 @@ s3_put_file :: proc(
 		content_type,
 		signing_time(now),
 		file,
-		size,
+		info.size,
 		string(hex.encode(digest[:], allocator = context.temp_allocator)),
 		http_execute = http_execute,
 	)

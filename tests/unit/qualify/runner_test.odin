@@ -537,8 +537,9 @@ a_leftover_policy_is_removed_by_an_unbound_plan :: proc(t: ^testing.T) {
 	write_file(state_file(&test.runner, "credential-policy.json"), "{}")
 	planned(&test)
 	testing.expect(t, !path_present(state_file(&test.runner, "credential-policy.json")))
-	_, failure := command(&test, "run")
-	testing.expect(t, failure != .Unbound_Credential_Policy)
+	value, failure := command(&test, "run")
+	testing.expect_value(t, failure, Failure.None)
+	testing.expect_value(t, phase_of(value), "COMPLETE")
 }
 
 @(test)

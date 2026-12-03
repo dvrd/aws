@@ -817,9 +817,13 @@ s3_encode_write :: proc(builder: ^strings.Builder, text: string, keep_slashes :=
 }
 
 @(private)
-s3_timestamp :: proc(now: time.Time) -> string {
+s3_timestamp :: proc(now: time.Time) -> (stamp: string, ok: bool) {
 	buffer: [S3_TIMESTAMP_BYTES_MAX]u8
-	return strings.clone(s3_timestamp_write(buffer[:], now), context.temp_allocator)
+	cloned, clone_error := strings.clone(s3_timestamp_write(buffer[:], now), context.temp_allocator)
+	if clone_error != nil {
+		return "", false
+	}
+	return cloned, true
 }
 
 // A stamp is 16 bytes for years 1000 to 9999; the bound leaves room for others.

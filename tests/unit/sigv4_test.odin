@@ -1,6 +1,7 @@
 package aws
 
 import "core:fmt"
+import "core:strings"
 import "core:testing"
 
 // Unit tests of src/sigv4.odin: the streaming signer against the string signer
@@ -101,4 +102,13 @@ sigv4_refuses_a_stamp_without_a_date :: proc(t: ^testing.T) {
 	signature[0] = 'x'
 	sigv4_sign("secret", {service = "s3", region = "us-east-1", method = "GET", path = "/", stamp = "2013"}, &signature)
 	testing.expect_value(t, signature, [64]u8{})
+}
+
+@(test)
+sigv4_authorization_write_accepts_a_short_stamp :: proc(t: ^testing.T) {
+	builder := strings.builder_make()
+	defer strings.builder_destroy(&builder)
+	signature: [64]u8
+	sigv4_authorization_write(&builder, "AKIA", "", "us-east-1", "ses", "content-type", &signature)
+	testing.expect(t, strings.contains(strings.to_string(builder), "Credential=AKIA/,"))
 }

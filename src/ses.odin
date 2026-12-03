@@ -106,7 +106,11 @@ ses_send :: proc(
 	}
 	host := fmt.tprintf("email.%s.amazonaws.com", config.region)
 	path := "/v2/email/outbound-emails"
-	headers := ses_headers(config.region, credentials, host, s3_timestamp(signing_time(now)), payload)
+	stamp, stamp_ok := s3_timestamp(signing_time(now))
+	if !stamp_ok {
+		return .Allocation_Failed
+	}
+	headers := ses_headers(config.region, credentials, host, stamp, payload)
 	if headers == nil {
 		return .Allocation_Failed
 	}
@@ -135,8 +139,11 @@ ses_send :: proc(
 // The signed headers of one SES send, in the order they are sent:
 // Content-Type, x-amz-date, an optional x-amz-security-token and Authorization.
 // Values other than the constant Content-Type share one buffer in
-// context.temp_allocator; nil when it cannot be had.
+// context.temp_allocator; nil when it cannot be had or the stamp is shorter than 8.
 ses_headers :: proc(region: string, credentials: AWS_Credentials, host, stamp: string, payload: []u8) -> []HTTP_Header {
+	if len(stamp) < 8 {
+		return nil
+	}
 	token := credentials.session_token
 	digest: [32]u8
 	hash.hash(.SHA256, payload, digest[:])

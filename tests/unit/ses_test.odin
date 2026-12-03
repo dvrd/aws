@@ -1,6 +1,7 @@
 package aws
 
 import network_client "shared:surf"
+import "core:mem"
 import "core:strings"
 import "core:sync"
 import "core:testing"
@@ -199,7 +200,8 @@ ses_signs_with_the_current_time_and_treats_every_answer_as_acknowledged :: proc(
 		sender    = "from@example.test",
 		recipient = "to@example.test",
 	}
-	before := s3_timestamp(time.now())
+	before, before_ok := s3_timestamp(time.now())
+	testing.expect(t, before_ok)
 	ses_hardening = {
 		status = 200,
 	}
@@ -208,7 +210,8 @@ ses_signs_with_the_current_time_and_treats_every_answer_as_acknowledged :: proc(
 		ses_send(config, credentials, "subject", "body", time.Time{}, ses_hardening_http),
 		SES_Error.None,
 	)
-	after := s3_timestamp(time.now())
+	after, after_ok := s3_timestamp(time.now())
+	testing.expect(t, after_ok)
 	testing.expect(t, ses_hardening.date >= before && ses_hardening.date <= after, "the zero time signs with the current time")
 
 	fixed := time.unix(1369353600, 0)
@@ -230,4 +233,44 @@ ses_signs_with_the_current_time_and_treats_every_answer_as_acknowledged :: proc(
 		ses_hardening.status = item.status
 		testing.expect_value(t, ses_send(config, credentials, "subject", "body", fixed, ses_hardening_http), item.expected)
 	}
+}
+
+ses_stamp_fail_allocate :: proc(
+	data: rawptr,
+	mode: mem.Allocator_Mode,
+	size, alignment: int,
+	old_memory: rawptr,
+	old_size: int,
+	loc := #caller_location,
+) -> (
+	[]byte,
+	mem.Allocator_Error,
+) {
+	_, _, _, _, _, _ = data, size, alignment, old_memory, old_size, loc
+	if mode == .Alloc || mode == .Alloc_Non_Zeroed {
+		return nil, .Out_Of_Memory
+	}
+	return nil, nil
+}
+
+@(test)
+s3_timestamp_reports_a_failed_copy :: proc(t: ^testing.T) {
+	saved := context.temp_allocator
+	context.temp_allocator = {procedure = ses_stamp_fail_allocate}
+	stamp, ok := s3_timestamp(time.unix(1369353600, 0))
+	context.temp_allocator = saved
+	testing.expect_value(t, ok, false)
+	testing.expect_value(t, stamp, "")
+}
+
+@(test)
+ses_headers_refuse_a_short_stamp :: proc(t: ^testing.T) {
+	headers := ses_headers(
+		"us-east-1",
+		{"fixture-key", "fixture-secret", ""},
+		"email.us-east-1.amazonaws.com",
+		"",
+		[]u8{'{', '}'},
+	)
+	testing.expect(t, headers == nil)
 }

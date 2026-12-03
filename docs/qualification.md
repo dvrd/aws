@@ -37,6 +37,11 @@ task qualify:probe
 
 Plan the run. `--binary` must be an absolute path to a file you own; the runner copies it into the state directory. `--allow-write` enables PUT and DELETE. `--ses-sender` needs `--allow-write` and `--ses-identity-verified`.
 
+`--state-dir` must be an absolute path. The runner creates the directory when
+it is missing, with mode `0700`. A directory you create yourself must already
+be mode `0700` and owned by you. A relative path, or a directory other users
+can read, is refused.
+
 ```
 task qualify -- plan --state-dir DIR --resource-plan FILE --binary "$PWD/build/probe" \
     [--aws-cli /absolute/path/to/aws] [--allow-write] \

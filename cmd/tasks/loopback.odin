@@ -40,11 +40,25 @@ loopback_command :: proc(arguments: []string) -> int {
 	if !sanitizer_clang_select() {
 		return 1
 	}
+	// Compiled once. Each mode starts its own process; the peer accepts one connection.
+	peer_work, created := work_directory("loopback-peer")
+	if !created {
+		return fail("cannot create a work directory")
+	}
+	defer os.remove_all(peer_work)
+	peer := fmt.aprintf("%s/peer", peer_work)
+	peer_compile := make([dynamic]string)
+	append(&peer_compile, compiler_path(), "build", LOOPBACK_PEER)
+	append(&peer_compile, ..SANITIZED_FLAGS)
+	append(&peer_compile, fmt.aprintf("-out:%s", peer))
+	if code := loopback_build(peer_compile[:], fmt.aprintf("%s/build.log", peer_work)); code != 0 {
+		return code
+	}
 	for candidate in ([]string{"default", "observer"}) {
 		if mode != "" && mode != candidate {
 			continue
 		}
-		if code := loopback_run(candidate, report); code != 0 {
+		if code := loopback_run(candidate, report, peer); code != 0 {
 			return code
 		}
 	}
@@ -79,15 +93,42 @@ loopback_build :: proc(build: []string, log: string) -> int {
 	return 0
 }
 
-loopback_run :: proc(mode, report: string) -> int {
+Loopback_Built :: struct {
+	work:          string,
+	compiler:      string,
+	probe:         string,
+	peer:          string,
+	source_digest: string,
+	compile:       [dynamic]string,
+}
+
+loopback_run :: proc(mode, report, peer: string) -> int {
+	built, code := loopback_run_build(mode, peer)
+	defer if built.work != "" {
+		os.remove_all(built.work)
+	}
+	if code != 0 {
+		return code
+	}
+	listener, port, started, wait_code := loopback_run_wait(built.peer, built.work)
+	defer if started {
+		stop(&listener)
+	}
+	if wait_code != 0 {
+		return wait_code
+	}
+	return loopback_run_check(mode, report, built, &listener, port)
+}
+
+loopback_run_build :: proc(mode, peer: string) -> (built: Loopback_Built, code: int) {
 	work, created := work_directory("tls-observation")
 	if !created {
-		return fail("cannot create a work directory")
+		return {}, fail("cannot create a work directory")
 	}
-	defer os.remove_all(work)
+	built.work = work
 	shared, staged := stage_collection(work)
 	if !staged {
-		return fail("cannot stage the shared collection")
+		return built, fail("cannot stage the shared collection")
 	}
 	odin := compiler_path()
 	observation := LOOPBACK_OBSERVATION
@@ -97,34 +138,34 @@ loopback_run :: proc(mode, report: string) -> int {
 		if os.make_directory(source) != nil ||
 		   os.copy_file(fmt.aprintf("%s/get_observation.odin", source), observation) != nil ||
 		   os.copy_file(fmt.aprintf("%s/main.odin", source), fmt.aprintf("%s/main.odin", LOOPBACK_OBSERVER_PROBE)) != nil {
-			return fail("cannot stage the observer probe")
+			return built, fail("cannot stage the observer probe")
 		}
 	}
 	source_digest := sha256_file(observation)
 	probe := fmt.aprintf("%s/probe", work)
-	peer := fmt.aprintf("%s/peer", work)
 	compile := make([dynamic]string)
 	append(&compile, odin, "build", source, fmt.aprintf("-collection:shared=%s", shared))
 	append(&compile, ..SANITIZED_FLAGS)
 	append(&compile, fmt.aprintf("-out:%s", probe))
-	peer_compile := make([dynamic]string)
-	append(&peer_compile, odin, "build", LOOPBACK_PEER)
-	append(&peer_compile, ..SANITIZED_FLAGS)
-	append(&peer_compile, fmt.aprintf("-out:%s", peer))
-	for build in ([][]string{compile[:], peer_compile[:]}) {
-		if code := loopback_build(build, fmt.aprintf("%s/build.log", work)); code != 0 {
-			return code
-		}
+	if build_code := loopback_build(compile[:], fmt.aprintf("%s/build.log", work)); build_code != 0 {
+		return built, build_code
 	}
+	built.compiler = odin
+	built.probe = probe
+	built.peer = peer
+	built.source_digest = source_digest
+	built.compile = compile
+	return built, 0
+}
 
+loopback_run_wait :: proc(peer, work: string) -> (listener: Child, port: int, started: bool, code: int) {
 	peer_output := fmt.aprintf("%s/peer.out", work)
 	peer_errors := fmt.aprintf("%s/peer.err", work)
-	listener, listening := spawn({command = {peer}, output = peer_output, errors = peer_errors})
+	listening: bool
+	listener, listening = spawn({command = {peer}, output = peer_output, errors = peer_errors})
 	if !listening {
-		return fail("cannot start the peer")
+		return {}, 0, false, fail("cannot start the peer")
 	}
-	defer stop(&listener)
-	port := 0
 	for attempt := 0; attempt < 250 && port == 0; attempt += 1 {
 		port = ready_port(read_text(peer_output))
 		if port != 0 {
@@ -132,13 +173,30 @@ loopback_run :: proc(mode, report: string) -> int {
 		}
 		if !alive(&listener) {
 			complain("%s", read_text(peer_errors))
-			return fail("the peer exited before it was ready")
+			return listener, 0, true, fail("the peer exited before it was ready")
 		}
 		time.sleep(20 * time.Millisecond)
 	}
 	if port <= 0 || port > 65535 {
-		return fail("the peer did not report a port")
+		return listener, port, true, fail("the peer did not report a port")
 	}
+	return listener, port, true, 0
+}
+
+loopback_run_check :: proc(
+	mode, report: string,
+	built: Loopback_Built,
+	listener: ^Child,
+	port: int,
+) -> int {
+	work := built.work
+	odin := built.compiler
+	probe := built.probe
+	source_digest := built.source_digest
+	compile := built.compile
+	observation := LOOPBACK_OBSERVATION
+	peer_output := fmt.aprintf("%s/peer.out", work)
+	peer_errors := fmt.aprintf("%s/peer.err", work)
 	url := fmt.aprintf("https://127.0.0.1:%d", port)
 	if mode == "observer" {
 		url = fmt.aprintf("%s/", url)
@@ -151,7 +209,7 @@ loopback_run :: proc(mode, report: string) -> int {
 		return fail("cannot start the probe")
 	}
 	native_code, native_finished := wait(&native, 10 * time.Second)
-	peer_code, peer_finished := wait(&listener, 12 * time.Second)
+	peer_code, peer_finished := wait(listener, 12 * time.Second)
 	if !native_finished {
 		return fail("the %s probe did not finish in 10s", mode)
 	}

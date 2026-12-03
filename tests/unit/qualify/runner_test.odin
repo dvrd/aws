@@ -2,6 +2,7 @@ package main
 
 import aws "shared:aws"
 import "core:encoding/json"
+import "core:mem"
 import "core:os"
 import "core:reflect"
 import "core:strings"
@@ -608,4 +609,93 @@ environment_wipe_zeroes_only_the_key_material :: proc(t: ^testing.T) {
 		}
 	}
 	testing.expect_value(t, environment.variables["PATH"], "/usr/bin:/bin")
+}
+
+QUALIFY_COPY_ACCESS :: "fixture-access"
+QUALIFY_COPY_SECRET :: "fixture-secret-key"
+QUALIFY_COPY_TOKEN :: "fixture-session-token"
+
+Qualify_Copy_Probe :: struct {
+	backing:     mem.Allocator,
+	access:      int,
+	secret:      int,
+	token:       int,
+	saw_access:  bool,
+	saw_secret:  bool,
+	refused:     int,
+	access_copy: []byte,
+	secret_copy: []byte,
+}
+
+qualify_copy_variable :: proc(_: ^Runner, name: string) -> (string, bool) {
+	switch name {
+	case "AWS_ACCESS_KEY_ID":
+		return QUALIFY_COPY_ACCESS, true
+	case "AWS_SECRET_ACCESS_KEY":
+		return QUALIFY_COPY_SECRET, true
+	case "AWS_SESSION_TOKEN":
+		return QUALIFY_COPY_TOKEN, true
+	case "AWS_CREDENTIAL_EXPIRATION":
+		return "2099-01-01T00:00:00Z", true
+	}
+	return "", false
+}
+
+qualify_copy_allocate :: proc(
+	data: rawptr,
+	mode: mem.Allocator_Mode,
+	size, alignment: int,
+	old_memory: rawptr,
+	old_size: int,
+	loc := #caller_location,
+) -> (
+	[]byte,
+	mem.Allocator_Error,
+) {
+	probe := cast(^Qualify_Copy_Probe)data
+	if (mode == .Alloc || mode == .Alloc_Non_Zeroed) && size == probe.token && probe.saw_access && probe.saw_secret {
+		probe.refused += 1
+		return nil, .Out_Of_Memory
+	}
+	bytes, error := probe.backing.procedure(probe.backing.data, mode, size, alignment, old_memory, old_size, loc)
+	if error == nil && (mode == .Alloc || mode == .Alloc_Non_Zeroed) {
+		if size == probe.access && !probe.saw_access {
+			probe.saw_access = true
+			probe.access_copy = bytes
+		} else if size == probe.secret && !probe.saw_secret {
+			probe.saw_secret = true
+			probe.secret_copy = bytes
+		}
+	}
+	return bytes, error
+}
+
+@(test)
+a_failed_credential_copy_is_not_a_temporary_environment :: proc(t: ^testing.T) {
+	test: Test
+	backing := test_begin(&test, t)
+	defer test_end(&test)
+	probe := Qualify_Copy_Probe {
+		backing = backing,
+		access  = len(QUALIFY_COPY_ACCESS),
+		secret  = len(QUALIFY_COPY_SECRET),
+		token   = len(QUALIFY_COPY_TOKEN),
+	}
+	context.allocator = {
+		procedure = qualify_copy_allocate,
+		data      = &probe,
+	}
+	runner := Runner {
+		variable = qualify_copy_variable,
+	}
+	variables, _, failure := temporary_environment(&runner, nil)
+	testing.expect_value(t, failure, .System)
+	testing.expect(t, variables == nil)
+	testing.expect_value(t, probe.refused, 1)
+	for copy in ([][]byte{probe.access_copy, probe.secret_copy}) {
+		testing.expect(t, len(copy) > 0)
+		for octet in copy {
+			testing.expect_value(t, octet, 0)
+		}
+	}
 }

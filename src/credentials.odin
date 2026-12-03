@@ -836,6 +836,47 @@ credential_resolve :: proc(
 	snap: ^Credential_Snapshot,
 	error: Credential_Error,
 ) {
+	if resolved, failure, decided := credential_resolve_environment(resolver); decided {
+		return resolved, failure
+	}
+
+	web_identity := credential_env("AWS_WEB_IDENTITY_TOKEN_FILE")
+	defer credential_wipe_text(web_identity)
+
+	if web_identity != "" {
+		return nil, {kind = .Unsupported, source = .Environment, unsupported = .Web_Identity}
+	}
+
+	if resolved, failure, decided := credential_resolve_profile(resolver); decided {
+		return resolved, failure
+	}
+
+	full_uri := credential_env("AWS_CONTAINER_CREDENTIALS_FULL_URI")
+	defer credential_wipe_text(full_uri)
+
+	if full_uri != "" {
+		return nil, {kind = .Unsupported, source = .ECS, unsupported = .ECS_Full_URI}
+	}
+
+	if resolved, failure, decided := credential_resolve_ecs_relative(resolver); decided {
+		return resolved, failure
+	}
+
+	if credential_ec2_probe_permitted(resolver.modes) {
+		return credential_fetch_ec2(resolver)
+	}
+
+	return nil, {kind = .Unavailable}
+}
+
+@(private)
+credential_resolve_environment :: proc(
+	resolver: Credential_Resolver,
+) -> (
+	snap: ^Credential_Snapshot,
+	error: Credential_Error,
+	decided: bool,
+) {
 	if .Environment in resolver.modes {
 		access := credential_env("AWS_ACCESS_KEY_ID")
 		secret := credential_env("AWS_SECRET_ACCESS_KEY")
@@ -846,7 +887,7 @@ credential_resolve :: proc(
 
 		if access != "" || secret != "" || token != "" {
 			if !credential_bounded_valid({access, secret, token}) {
-				return nil, {kind = .Incomplete, source = .Environment}
+				return nil, {kind = .Incomplete, source = .Environment}, true
 			}
 
 			// AWS_CREDENTIAL_EXPIRATION, as exported with temporary credentials, bounds
@@ -857,15 +898,15 @@ credential_resolve :: proc(
 				parsed: bool
 				expires, parsed = credential_instant_parse(expiration)
 				if !parsed {
-					return nil, {kind = .Incomplete, source = .Environment}
+					return nil, {kind = .Incomplete, source = .Environment}, true
 				}
 				if time.diff(resolver.clock(resolver.clock_data), expires) <= CREDENTIAL_EXPIRY_SKEW {
-					return nil, {kind = .Expired, source = .Environment}
+					return nil, {kind = .Expired, source = .Environment}, true
 				}
 			}
 
 			// The snapshot copies the triple before the deferred wipes run.
-			return credential_snapshot_new(
+			snap, error = credential_snapshot_new(
 				resolver.allocator,
 				.Environment,
 				access,
@@ -874,16 +915,20 @@ credential_resolve :: proc(
 				expires,
 				expiration != "",
 			)
+			return snap, error, true
 		}
 	}
+	return nil, {}, false
+}
 
-	web_identity := credential_env("AWS_WEB_IDENTITY_TOKEN_FILE")
-	defer credential_wipe_text(web_identity)
-
-	if web_identity != "" {
-		return nil, {kind = .Unsupported, source = .Environment, unsupported = .Web_Identity}
-	}
-
+@(private)
+credential_resolve_profile :: proc(
+	resolver: Credential_Resolver,
+) -> (
+	snap: ^Credential_Snapshot,
+	error: Credential_Error,
+	decided: bool,
+) {
 	if .Profile in resolver.modes {
 		// Keep env copies distinct from literals and formatted paths so wiping cannot touch them.
 		profile_env := credential_env("AWS_PROFILE")
@@ -905,19 +950,19 @@ credential_resolve :: proc(
 		// A missing path, or one that is not a regular file (/dev/null is a common
 		// way to turn the file off), means no profile; anything else fails closed.
 		if read_error.kind != .None && read_error.kind != .Open_Failed && read_error.kind != .Not_Regular {
-			return nil, {kind = .Unavailable, source = .Profile}
+			return nil, {kind = .Unavailable, source = .Profile}, true
 		}
 
 		if unsupported != .None {
-			return nil, {kind = .Unsupported, source = .Profile, unsupported = unsupported}
+			return nil, {kind = .Unsupported, source = .Profile, unsupported = unsupported}, true
 		}
 
 		if loaded.access_key != "" || loaded.secret_key != "" || loaded.session_token != "" {
 			if !credential_bounded_valid(loaded) {
-				return nil, {kind = .Incomplete, source = .Profile}
+				return nil, {kind = .Incomplete, source = .Profile}, true
 			}
 
-			return credential_snapshot_new(
+			snap, error = credential_snapshot_new(
 				resolver.allocator,
 				.Profile,
 				loaded.access_key,
@@ -926,39 +971,39 @@ credential_resolve :: proc(
 				{},
 				false,
 			)
+			return snap, error, true
 		}
 	}
+	return nil, {}, false
+}
 
-	full_uri := credential_env("AWS_CONTAINER_CREDENTIALS_FULL_URI")
-	defer credential_wipe_text(full_uri)
-
-	if full_uri != "" {
-		return nil, {kind = .Unsupported, source = .ECS, unsupported = .ECS_Full_URI}
-	}
-
+@(private)
+credential_resolve_ecs_relative :: proc(
+	resolver: Credential_Resolver,
+) -> (
+	snap: ^Credential_Snapshot,
+	error: Credential_Error,
+	decided: bool,
+) {
 	if .ECS in resolver.modes {
 		relative := credential_env("AWS_CONTAINER_CREDENTIALS_RELATIVE_URI")
 		defer credential_wipe_text(relative)
 
 		if relative != "" {
 			if !credential_relative_uri_ok(relative) {
-				return nil, {kind = .Incomplete, source = .ECS}
+				return nil, {kind = .Incomplete, source = .ECS}, true
 			}
 
-			return credential_fetch_document(
+			snap, error = credential_fetch_document(
 				resolver,
 				.ECS,
 				fmt.tprintf("http://169.254.170.2%s", relative),
 				nil,
 			)
+			return snap, error, true
 		}
 	}
-
-	if credential_ec2_probe_permitted(resolver.modes) {
-		return credential_fetch_ec2(resolver)
-	}
-
-	return nil, {kind = .Unavailable}
+	return nil, {}, false
 }
 
 @(private)

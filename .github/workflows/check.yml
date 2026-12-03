@@ -24,6 +24,8 @@ jobs:
     env:
       # LLVM 22 is the backend of the compiler pinned in ODIN_COMMIT.
       LLVM_MAJOR: "22"
+      LLVM_SH_SHA256: "03878e08f47b66cc95bc4b544b0db3c6d9ce8d60e6cf2492ae357984330a9eae"
+      TASK_INSTALL_SHA256: "e360c4d49273347e8ceb740f98d81d0b8b753de7d1b3c3452bdae7ec54289b99"
       # Latest krs release built with that same compiler commit.
       KRS_REF: v0.3.1
       KRS_COMMIT: 9c5ea02bf1d86192659fcf3c7fc782f03de45857
@@ -43,11 +45,14 @@ jobs:
             sudo apt-get install -y --no-install-recommends \
               ca-certificates curl wget gnupg lsb-release software-properties-common \
               openssl pkg-config libgit2-dev python3 xz-utils
-            wget -q -O "$RUNNER_TEMP/llvm.sh" https://apt.llvm.org/llvm.sh
+            curl -fsSL -o "$RUNNER_TEMP/llvm.sh" https://apt.llvm.org/llvm.sh
+            echo "${LLVM_SH_SHA256}  $RUNNER_TEMP/llvm.sh" | sha256sum -c -
             chmod +x "$RUNNER_TEMP/llvm.sh"
             sudo "$RUNNER_TEMP/llvm.sh" "${LLVM_MAJOR}"
             echo "/usr/lib/llvm-${LLVM_MAJOR}/bin" >> "$GITHUB_PATH"
-            sudo sh -c "$(curl --location https://taskfile.dev/install.sh)" -- -b /usr/local/bin
+            curl -fsSL -o "$RUNNER_TEMP/task-install.sh" https://taskfile.dev/install.sh
+            echo "${TASK_INSTALL_SHA256}  $RUNNER_TEMP/task-install.sh" | sha256sum -c -
+            sudo sh "$RUNNER_TEMP/task-install.sh" -b /usr/local/bin
           fi
 
       - name: Cache the Odin fork

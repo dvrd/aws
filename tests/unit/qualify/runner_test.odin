@@ -747,3 +747,13 @@ phase_gates_refuse_the_wrong_command :: proc(t: ^testing.T) {
 	testing.expect_value(t, failure, Failure.Run_Requires_Review)
 	testing.expect_value(t, count_of(test.actions[:], "ses"), 1)
 }
+
+@(test)
+qualification_refuses_china_and_govcloud_roles :: proc(t: ^testing.T) {
+	// role_valid concatenates the prefix. The suite fails on leaks, so this uses the temp allocator.
+	context.allocator = context.temp_allocator
+	account := "123456789012"
+	testing.expect(t, role_valid("arn:aws:iam::123456789012:role/qualification", account))
+	testing.expect(t, !role_valid("arn:aws-cn:iam::123456789012:role/qualification", account))
+	testing.expect(t, !role_valid("arn:aws-us-gov:iam::123456789012:role/qualification", account))
+}

@@ -1517,25 +1517,114 @@ status_classifier_matches_the_documented_rule :: proc(t: ^testing.T) {
 
 // A response laid out the way Surf builds one: body_storage allocated with
 // context.allocator and holding payload, body a view of its first body_length bytes.
-s3_test_response :: proc(payload: string, body_length: int) -> network_client.Response {
-	storage := make([dynamic]u8, 0, 4096, context.allocator)
+// capacity is spare when it is larger than the payload; Surf still takes a view of the whole length.
+s3_test_response :: proc(payload: string, body_length: int, capacity := 4096) -> network_client.Response {
+	storage := make([dynamic]u8, 0, capacity, context.allocator)
 	append(&storage, payload)
 	return {status = 200, allocator = context.allocator, body_storage = storage, body = storage[:body_length]}
+}
+
+// Records each Free's old_size. The tracking allocator stores the size it saw at
+// allocation and will not notice a shorter free of the same pointer.
+S3_Body_Free_Log :: struct {
+	backing: mem.Allocator,
+	sizes:   [4]int,
+	count:   int,
+}
+
+s3_body_free_record :: proc(
+	data: rawptr,
+	mode: mem.Allocator_Mode,
+	size, alignment: int,
+	old_memory: rawptr,
+	old_size: int,
+	loc := #caller_location,
+) -> (
+	[]byte,
+	mem.Allocator_Error,
+) {
+	log := cast(^S3_Body_Free_Log)data
+	if mode == .Free && old_memory != nil {
+		if log.count < len(log.sizes) {
+			log.sizes[log.count] = old_size
+		}
+		log.count += 1
+	}
+	return log.backing.procedure(log.backing.data, mode, size, alignment, old_memory, old_size, loc)
 }
 
 @(test)
 s3_get_body_hand_over_frees_exactly_once :: proc(t: ^testing.T) {
 	{
-		// A whole body is taken: the caller owns Surf's storage.
-		response := s3_test_response("object bytes", len("object bytes"))
+		// Length and capacity match, so the caller frees Surf's block as it was allocated.
+		payload := "object bytes"
+		log := S3_Body_Free_Log {
+			backing = context.allocator,
+		}
+		allocator := mem.Allocator {
+			procedure = s3_body_free_record,
+			data      = &log,
+		}
+		previous := context.allocator
+		context.allocator = allocator
+		response := s3_test_response(payload, len(payload), len(payload))
+		held_len := len(response.body_storage)
+		held_cap := cap(response.body_storage)
 		storage := raw_data(response.body_storage)
-		body, ok := s3_get_body_take(&response, context.allocator)
-		testing.expect(t, ok)
-		testing.expect_value(t, string(body), "object bytes")
-		testing.expect(t, raw_data(body) == storage)
-		testing.expect(t, response.body == nil)
+		body, ok := s3_get_body_take(&response, allocator)
+		frees_after_take := log.count
+		text_ok := string(body) == payload
+		same := raw_data(body) == storage
+		cleared := response.body == nil
 		network_client.response_destroy(&response)
-		delete(body, context.allocator)
+		frees_after_destroy := log.count
+		delete(body, allocator)
+		context.allocator = previous
+		seen := log.sizes[:min(log.count, len(log.sizes))]
+		testing.expect(t, ok)
+		testing.expect_value(t, held_len, len(payload))
+		testing.expect_value(t, held_cap, len(payload))
+		testing.expect(t, text_ok)
+		testing.expect(t, same)
+		testing.expect(t, cleared)
+		testing.expect_value(t, frees_after_take, 0)
+		testing.expect_value(t, frees_after_destroy, 0)
+		testing.expectf(t, log.count == 1 && log.sizes[0] == len(payload), "frees %d %v", log.count, seen)
+	}
+	{
+		// Spare capacity is copied at the payload length; the capacity is released inside the take.
+		payload := "object bytes"
+		spare := 4096
+		log := S3_Body_Free_Log {
+			backing = context.allocator,
+		}
+		allocator := mem.Allocator {
+			procedure = s3_body_free_record,
+			data      = &log,
+		}
+		previous := context.allocator
+		context.allocator = allocator
+		response := s3_test_response(payload, len(payload), spare)
+		storage := raw_data(response.body_storage)
+		body, ok := s3_get_body_take(&response, allocator)
+		frees_after_take := log.count
+		text_ok := string(body) == payload
+		copied := raw_data(body) != storage
+		network_client.response_destroy(&response)
+		delete(body, allocator)
+		context.allocator = previous
+		seen := log.sizes[:min(log.count, len(log.sizes))]
+		testing.expect(t, ok)
+		testing.expect(t, text_ok)
+		testing.expect(t, copied)
+		testing.expect_value(t, frees_after_take, 1)
+		testing.expectf(
+			t,
+			log.count == 2 && log.sizes[0] == spare && log.sizes[1] == len(payload),
+			"frees %d %v",
+			log.count,
+			seen,
+		)
 	}
 	{
 		// A view that is not the whole buffer cannot be taken, so it is copied.

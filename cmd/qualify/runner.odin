@@ -277,6 +277,7 @@ sender_valid :: proc(text: string) -> bool {
 }
 
 // arn:aws:iam::<account>:role/<1..64 role characters>
+// Qualification attests the commercial partition only; arn:aws-cn and arn:aws-us-gov do not match.
 role_valid :: proc(role, account: string) -> bool {
 	prefix := strings.concatenate({"arn:aws:iam::", account, ":role/"})
 	return strings.has_prefix(role, prefix) && characters_valid(role[len(prefix):], 1, 64, is_role_character)
@@ -670,6 +671,7 @@ environment_credentials :: proc(
 	}
 	// The role name is compared literally; only the session name is a pattern.
 	name := role[strings.last_index_byte(role, '/') + 1:]
+	// This prefix is commercial on purpose, matching role_valid.
 	assumed := strings.concatenate({"arn:aws:sts::", account, ":assumed-role/", name, "/"})
 	arn, arn_set := text_of(identity, "Arn")
 	if !arn_set || !strings.has_prefix(arn, assumed) || !characters_valid(arn[len(assumed):], 2, 64, is_role_character) {

@@ -11,6 +11,8 @@ The qualification runner (`cmd/qualify`) makes a finite live check of S3 GET, PU
 - The AWS CLI v2 at an absolute path that you own, passed with `--aws-cli`. Without that option the runner looks for `aws` on `PATH`. Either way the runner refuses a CLI it does not trust, and uses it to obtain the credentials.
 - Credentials that stay valid for at least 180 seconds (`TOTAL_TIME` in `cmd/qualify/runner.odin`). The runner refuses credentials that expire sooner.
 
+The runner attests commercial ARNs (`arn:aws:`). China and GovCloud role ARNs are refused.
+
 ## The resource plan
 
 The resource plan is a JSON file that names what the runner may touch. `docs/qualification.example.json` is a copy with placeholder values, and a unit test proves the runner accepts its shape. The fields are:

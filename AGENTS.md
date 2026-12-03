@@ -71,20 +71,25 @@ Every behavior change needs a test. When a documented limit changes, update `src
 
 - Commit subjects follow Conventional Commits, and `!` marks a breaking change. The subjects choose the version.
 - The version comes from the subjects since the last `vX.Y.Z` tag: `type!:` or a `BREAKING CHANGE:` footer is major, `feat:` is minor, anything else is patch. The largest change wins. Before v1 a breaking change bumps the minor version; v1.0.0 is cut by changing that rule in `.github/workflows/release.yml` and `cmd/tasks/release.odin`.
-- Pushing to `develop` publishes nothing. A release is one pull request from `develop` into `main`, merged with a merge commit (a squash or rebase discards the subjects that choose the version). Never tag by hand: the **Release aws** workflow (`.github/workflows/release.yml`) creates the tag and the GitHub Release when the pull request merges. Consumers pin with `krs update aws@<tag>`.
+- Pushing to `develop` publishes nothing. A release is one pull request from `develop` into `main`, merged with a merge commit (a squash or rebase discards the subjects that choose the version). Never tag by hand. Merging the pull request is what makes `main` the commit to publish, and **Release aws** (`.github/workflows/release.yml`) is started with a workflow dispatch on `main`. A closed pull request can also start it; the dispatch is the step that does not depend on that event arriving. Consumers pin with `krs update aws@<tag>`.
 - Merging into `main` publishes a version that consumers pin, so do it only when a release was asked for. Before opening the pull request, run `task version` on `develop` and fix the subjects if it is not the version you intend; rerun the live qualification when the release changes how requests are sent. Then:
 
   ```sh
   gh pr create --base main --head develop --title "Release vX.Y.Z: <summary>"
   gh pr merge <number> --merge
-  sleep 10   # let GitHub queue the release run, then wait for it to finish
-  gh run watch "$(gh run list --workflow release.yml --limit 1 --json databaseId --jq '.[0].databaseId')" --exit-status
+  git fetch origin main
+  merge_sha=$(git rev-parse origin/main)
+  gh workflow run "Release aws" --ref main
+  sleep 10   # let GitHub queue that dispatch, then watch that run
+  run_id=$(gh run list --workflow release.yml --limit 10 --json databaseId,headSha,event | jq --arg sha "$merge_sha" -r 'first(.[] | select(.event == "workflow_dispatch" and .headSha == $sha) | .databaseId) // empty')
+  test -n "$run_id"
+  gh run watch "$run_id" --exit-status
   gh release list --limit 1            # aws vX.Y.Z, Latest
   git fetch origin --tags
   git switch develop && git merge --ff-only origin/main && git push origin develop
   ```
 
-  The last line brings the tagged merge commit back into `develop`; without it `task version` keeps counting from the previous release. If the workflow fails, rerun **Release aws** in GitHub Actions; a later merge also publishes every commit a failed run left unpublished.
+  The last line brings the tagged merge commit back into `develop`; without it `task version` keeps counting from the previous release. Rerun **Release aws** only when a run for this merge exists and failed. If no run exists, start it with `gh workflow run "Release aws" --ref main` as above. A later merge still publishes every commit a failed run left unpublished. Do not tag by hand and do not run `gh release create` yourself.
 - Commits, tags, pull request descriptions and repository files carry no co-author trailer and no attribution to the tools that helped write them.
 
 ## Live qualification

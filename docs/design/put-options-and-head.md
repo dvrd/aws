@@ -16,46 +16,42 @@ cleanup) and is not covered here.
 
 ## 0. Base this design describes
 
-Written against `develop` at `4d6a5c8`. Of the plans the spike was told to
-account for:
+Written against `develop` at `7845c11`. Plan 019 and plan 023 have landed.
 
-- **Plan 019 (one SigV4 core) has landed** (`9acb9cf`). Every signer goes through
-  `sigv4_sign` (`src/sigv4.odin:31`), which takes a `[]Sigv4_Header` that must be
-  sorted by lower-case name (`src/sigv4.odin:11-24`, debug assert at `:36-40`) and
-  streams the canonical request into SHA-256 without building it. S3 object
-  requests build that list in one place, `s3_object_headers`
-  (`src/s3.odin:571-642`), as a fixed `[4]Sigv4_Header` of `host`,
+- **Plan 019 (one SigV4 core).** Every signer goes through `sigv4_sign`, which
+  takes a sorted `[]Sigv4_Header` and streams the canonical request into SHA-256
+  without building it. S3 object requests build that list in one place,
+  `s3_object_headers`, as a fixed `[4]Sigv4_Header` of `host`,
   `x-amz-content-sha256`, `x-amz-date` and an optional `x-amz-security-token`.
-- **Plan 023 (typed results) has landed** (`99566cc`). `S3_Result` is the
-  library's own struct `{status, ok, error: S3_Error, effect: S3_Write_Effect}`
-  (`src/s3.odin:58-74`), and `S3_Error` is
-  `{None, Invalid_Input, Not_Found, Too_Large, Rejected, Unavailable}`
-  (`src/s3.odin:855-862`) with `s3_status_error` mapping a status
-  (`src/s3.odin:868-878`).
-- **Plan 022** touched neither file in a way that matters here.
+  `Content-Type` is sent and is not signed.
+- **Plan 023 (typed results).** `S3_Result` is `{status, error, effect}`. Success
+  is `error == .None`. There is no `ok` field. `S3_Error` is `None`,
+  `Invalid_Input`, `Not_Found`, `Too_Large`, `Rejected`, `Unavailable`, and
+  `s3_status_error` maps a status. There is no `Precondition_Failed`. A 412 is
+  `Rejected` today. Section 3.4 still wants that member; adding it is a breaking
+  change, and this document does not add it.
+- `s3_config_check` returns `S3_Config_Error`. A bad config is not a string.
 
 Facts about the live code this design relies on:
 
-- `s3_put` (`src/s3.odin:207-226`), `s3_put_file` (`:233-280`) and `s3_delete`
-  (`:284-301`) all go through `s3_object_request_at` (`:303-355`) and the shared
-  signer `s3_object_sign` (`:359-410`).
-- Their procedure types are pinned by `tests/unit/s3_test.odin:266-273` ("Do not
-  add parameters to any old function-value type"), and Saba re-exports
-  `s3_put_request`, `s3_get_request` and `s3_head_request` as constant aliases
-  (`saba/src/s3/s3.odin:84-87`). Options therefore need new procedures.
-- `Content-Type` is sent but not signed (`src/s3.odin:566-568`, `:627-629`).
-- `s3_head_request` (`src/s3.odin:480-490`) signs a HEAD for async transports;
-  there is no blocking HEAD.
-- `HTTP_Execute :: proc(request: HTTP_Request) -> ([]u8, surf.Buffered_HTTP_Result)`
-  (`src/credentials.odin:1335`) returns a body and a status but no response
-  headers. `s3_get_native` (`src/s3.odin:956-1005`) instead calls
-  `surf.execute`, whose `surf.Response` carries `headers: []http.Header`
-  (`shared/surf/http.odin:85-95`), and Surf already reads a HEAD answer without a
-  body (`shared/surf/http.odin:778-779`, `http1.response_apply_method`).
-- `s3_header_fields` (`src/s3.odin:544-564`) turns header lines into
-  `S3_Header` fields for `S3_Request` and drops a line whose value is empty
-  (`:550-553`). Any header that is signed must therefore have a non-empty value,
-  or the async request would be missing a header its signature covers.
+- `s3_put`, `s3_put_file` and `s3_delete` go through `s3_object_request_at` and
+  the shared signer `s3_object_sign`.
+- Their procedure types stay pinned. The unit test in `tests/unit/s3_test.odin`
+  stores `s3_put`, `s3_put_file` and `s3_delete` in variables of those exact
+  types and says to keep the parameters. Saba re-exports `s3_put_request`,
+  `s3_get_request` and `s3_head_request` as constant aliases. Options need new
+  procedures, not new parameters on `s3_put`, `s3_put_file`, `s3_put_request` or
+  `s3_head_request`. `s3_put_file` gets no request builder.
+- `s3_head_request` signs a HEAD and does not send it. There is no blocking HEAD.
+- `HTTP_Execute` is in `src/http.odin`:
+  `proc(request: HTTP_Request) -> ([]u8, HTTP_Result)`. `HTTP_Result` is
+  `{status, ok, transport_ok, error}`. Response headers are not on
+  `HTTP_Result`. `s3_get` uses `HTTP_Execute` and honours `ca_file`, as do PUT
+  and DELETE. Empty header values are sent: `HTTP_Header` is a name and a value,
+  and an empty value is sent. Nothing in this tree drops an empty header value.
+  There is no `Expect` header.
+
+Multipart upload stays out of scope.
 
 ## 1. Signing rules
 
@@ -163,9 +159,10 @@ UTF-8 bytes that HTTP/1.1 header handling does not guarantee to pass through
 unchanged. **Decision: reject non-ASCII.** A caller that needs Unicode encodes
 it (percent-encoding or base64) before passing it, and decodes after HEAD.
 
-Empty values. Rejected for metadata, because `s3_header_fields` drops an empty
-header from `S3_Request` (`src/s3.odin:550-553`) while the signature would still
-cover it. `storage_class == ""` means "no header".
+Empty values. Rejected for metadata. An `HTTP_Header` value is sent even when
+it is empty; nothing in this tree drops one, so the refusal is a check on the
+option (a metadata value must be non-empty), not a transport that strips the
+header. `storage_class == ""` means "no header".
 
 Metadata names. The caller gives the part after `x-amz-meta-`; the library adds
 the prefix. The suffix must be 1 or more bytes of `[a-z0-9-]` (lower case
@@ -400,19 +397,21 @@ S3_Put_Options :: struct {
 
 S3_METADATA_BYTES_MAX :: 2048 // S3's limit, counted with the x-amz-meta- prefix
 
-// "" when options can be signed, else what is wrong with them, in the style of
-// s3_config_error. The request procedures refuse invalid options with
-// Invalid_Input and effect Not_Sent.
+// "" when options can be signed, else what is wrong with them, for a log line.
+// s3_config_check returns S3_Config_Error, not a string. Request procedures
+// fold a bad option into Invalid_Input and effect Not_Sent, as they do for a
+// failed s3_config_check or a bad key.
 s3_put_options_error :: proc(options: S3_Put_Options) -> string
 ```
 
 `s3_put_options_error` checks the rules of 1.2: storage class `[A-Z_]{1,64}`;
 each metadata name `[a-z0-9-]+`, unique; each value non-empty, printable
 US-ASCII, no leading, trailing or doubled space; total size at most
-`S3_METADATA_BYTES_MAX`. It returns a string, like `s3_config_error`
-(`src/s3.odin:89`), because the only consumer of the reason is a log line;
-request procedures fold any failure into `S3_Error.Invalid_Input`, as they do
-for a bad config or key.
+`S3_METADATA_BYTES_MAX`. It still returns a string, because the only consumer
+of the reason is a log line. Compare it with `s3_config_check`, which returns
+`S3_Config_Error`: request procedures fold a bad option into
+`S3_Error.Invalid_Input`, as they do for a failed `s3_config_check` or a bad
+key.
 
 `S3_Header` (`src/s3.odin:1008`) is reused for metadata, so no new
 name/value type enters the API.
@@ -488,13 +487,16 @@ S3_Object_Info :: struct {
 
 s3_object_info_destroy :: proc(info: ^S3_Object_Info, allocator := context.allocator)
 
-// Per-operation executor for s3_head, modeled on S3_Get_Execute. It sends one
-// signed HEAD ("Name: value" header lines), never follows redirects, and copies
-// the response header names and values into one block of storage in allocator;
-// headers point into storage. status is the HTTP status, 0 when none arrived.
+// Reads the headers of one signed HEAD. Not code in this tree. The send is
+// HTTP_Execute, whose HTTP_Result has no response headers, so the design still
+// needs this way to read them. headers are HTTP_Header values, and an empty
+// value is sent. ca_file is honoured, as s3_get honours it. Copies response
+// header names and values into one block in allocator; response_headers point
+// into storage. status is the HTTP status, 0 when none arrived.
 S3_Head_Execute :: proc(
 	url: string,
-	headers: []string,
+	headers: []HTTP_Header,
+	ca_file: string,
 	timeout_ms: i64,
 	allocator: mem.Allocator,
 ) -> (
@@ -506,6 +508,7 @@ S3_Head_Execute :: proc(
 
 // Blocks for up to 15 seconds. Not for an event-loop thread: use
 // s3_head_request_with there and parse the answer with s3_object_info_parse.
+// A blocking HEAD is still a design: nothing in src/ sends one.
 s3_head :: proc(
 	config: S3_Config,
 	credentials: AWS_Credentials,
@@ -513,7 +516,7 @@ s3_head :: proc(
 	checksum := false,
 	now: time.Time = {},
 	allocator := context.allocator,
-	execute: S3_Head_Execute = s3_head_native,
+	execute: S3_Head_Execute,
 ) -> (S3_Object_Info, S3_Error)
 
 // Parses the headers of a 2xx HEAD answer (exported so async callers with their
@@ -521,15 +524,15 @@ s3_head :: proc(
 s3_object_info_parse :: proc(headers: []S3_Header, storage: []u8) -> (S3_Object_Info, bool)
 ```
 
-Why a new executor type: `HTTP_Execute` returns no response headers
-(`src/credentials.odin:1335`) and changing it would touch every credential and
-SES path. `s3_head_native` is `s3_get_native` (`src/s3.odin:956-1005`) with
-`method = .HEAD`, `max_body_size = 1`, timeout `S3_REQUEST_TIMEOUT_MS`, the same
-platform-roots trust, the same `S3_GET_HEADERS_MAX` bound on request lines (a
-HEAD sends at most six: content hash, date, `Expect:`, token, checksum mode,
-Authorization), and the same refusal of `config.ca_file` with the native
-executor (`src/s3.odin:921-923`). It copies `response.headers` before
-`surf.response_destroy`, which frees Surf's header storage.
+The send uses `HTTP_Execute` and `HTTP_Result`. `HTTP_Result` has no response
+headers, so the design still needs a way to read them; `S3_Head_Execute` is
+that way, and it is not in `src/`. Changing `HTTP_Execute` to carry response
+headers would touch every credential and SES path. The request honours
+`ca_file`, as `s3_get` does, and its headers are `[]HTTP_Header`, including
+empty values. A HEAD built like `s3_head_request` sends the content hash, the
+date, the token when the credentials have one, Authorization, and
+`x-amz-checksum-mode` when the caller asks for the checksum. The reader copies
+response header names and values into `storage` before the transport frees them.
 
 Response headers parsed (names compared case-insensitively; HTTP/2 delivers
 them lower case):
@@ -566,7 +569,9 @@ key exists, and 409 ConditionalRequestConflict when a conflicting write
 raced it ("On a 409 failure you should retry the upload", PutObject reference).
 
 **Decision: add `S3_Error.Precondition_Failed`** and map 412 to it in
-`s3_status_error`. Mapping to `Rejected` with `status == 412` would make every
+`s3_status_error`. That member does not exist yet. A 412 is `Rejected` today,
+and adding the member is a breaking change. Mapping to `Rejected` with
+`status == 412` would make every
 caller compare a raw status to tell "already stored, go verify" from "this
 request is wrong", which is exactly what `S3_Error` exists to avoid. No request
 the library sends today carries a precondition, so the new mapping changes no

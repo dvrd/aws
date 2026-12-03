@@ -194,6 +194,7 @@ s3_get_body_take :: proc(response: ^surf.Response, allocator: mem.Allocator) -> 
 
 // The checks made before anything else: URL and scheme, method token, timeout,
 // upload size and response bound, and header names and values free of CR, LF and NUL.
+@(private)
 http_request_validate :: proc(request: HTTP_Request) -> surf.HTTP_Error {
 	parsed, parse_error := async.http_url_parse(request.url)
 	if parse_error != nil {
@@ -237,6 +238,7 @@ http_headers_wire :: proc(headers: []HTTP_Header) -> (fields: []surf.Header, err
 	return fields, {}
 }
 
+@(private)
 http_refused :: proc(kind: surf.HTTP_Error_Kind) -> surf.HTTP_Error {
 	return {kind = kind, phase = .Configuration, write_effect = .Not_Sent}
 }
@@ -254,10 +256,12 @@ http_url_refused :: proc(error: async.HTTP_Parse_Error) -> surf.HTTP_Error {
 	return http_refused(.Invalid_URL)
 }
 
+@(private)
 http_allocation_error :: proc(error: mem.Allocator_Error) -> surf.HTTP_Error {
 	return {kind = .Allocation_Failed, phase = .Configuration, write_effect = .Not_Sent, allocation = error}
 }
 
+@(private)
 http_method :: proc(method: string) -> (surf.Method, bool) {
 	switch method {
 	case "GET":

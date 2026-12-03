@@ -592,7 +592,17 @@ temporary_environment :: proc(
 		if !characters_valid(value, 1, item.bound, is_printable) {
 			return nil, {}, .Temporary_Credentials_Required
 		}
-		variables[item.name] = strings.clone(value)
+		copied, copy_error := strings.clone(value)
+		if copy_error != nil {
+			for name in SECRET_VARIABLES {
+				if secret, found := variables[name]; found {
+					mem.zero_explicit(raw_data(secret), len(secret))
+				}
+			}
+			delete(variables)
+			return nil, {}, .System
+		}
+		variables[item.name] = copied
 	}
 	expiration, expiration_set := runner.variable(runner, "AWS_CREDENTIAL_EXPIRATION")
 	parsed := false

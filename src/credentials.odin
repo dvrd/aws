@@ -52,14 +52,22 @@ aws_credentials_with_http :: proc(
 	if failure.kind != .None || snap == nil {
 		return
 	}
-	// The caller gets copies in the temp allocator; the snapshot is wiped now.
+	// Copies live in the temp allocator. A failed copy is not a credential.
 	defer credential_snapshot_erase(nil, snap)
-	credentials = {
-		access_key    = strings.clone(snap.access_key, context.temp_allocator),
-		secret_key    = strings.clone(snap.secret_key, context.temp_allocator),
-		session_token = strings.clone(snap.session_token, context.temp_allocator),
+	access_key, access_error := strings.clone(snap.access_key, context.temp_allocator)
+	secret_key, secret_error := strings.clone(snap.secret_key, context.temp_allocator)
+	session_token, token_error := strings.clone(snap.session_token, context.temp_allocator)
+	if access_error != nil || secret_error != nil || token_error != nil {
+		credential_wipe_text(access_key)
+		credential_wipe_text(secret_key)
+		credential_wipe_text(session_token)
+		return {}, false
 	}
-	return credentials, true
+	return {
+		access_key    = access_key,
+		secret_key    = secret_key,
+		session_token = session_token,
+	}, true
 }
 
 @(private)

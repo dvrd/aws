@@ -173,15 +173,36 @@ http_execute_config :: proc(request: HTTP_Request, secure: bool) -> surf.Config 
 	}
 }
 
-// Gives the caller a body to free with delete(body, allocator). A non-empty body surf can
-// hand over was allocated with allocator and starts at the allocation, so it is taken as is;
-// anything else is copied. response must still be destroyed; ok is false when the copy fails.
+// Gives the caller a body to free with delete(body, allocator). A taken body is
+// returned as is when its storage is that slice and this allocator owns it. Spare
+// capacity, another owner, or a view Surf will not take is copied, and a taken
+// chunk that is not returned is released. response must still be destroyed; ok is
+// false when the copy fails.
 @(private)
 s3_get_body_take :: proc(response: ^surf.Response, allocator: mem.Allocator) -> (body: []u8, ok: bool) {
 	if len(response.body) > 0 {
 		chunk, take_error := surf.response_take_body(response)
 		if take_error.kind == .None {
-			return chunk.data, true
+			owned := chunk._owned
+			same_owner :=
+				owned.release == nil &&
+				owned.allocator.procedure != nil &&
+				owned.allocator.procedure == allocator.procedure
+			exact :=
+				same_owner &&
+				len(owned.storage) == len(chunk.data) &&
+				raw_data(owned.storage) == raw_data(chunk.data)
+			if exact {
+				return chunk.data, true
+			}
+			copied, allocation_error := make([]u8, len(chunk.data), allocator)
+			if allocation_error != nil {
+				surf.body_chunk_release(&chunk)
+				return nil, false
+			}
+			copy(copied, chunk.data)
+			surf.body_chunk_release(&chunk)
+			return copied, true
 		}
 	}
 	copied, allocation_error := make([]u8, len(response.body), allocator)

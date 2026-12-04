@@ -9,7 +9,6 @@ package main
 
 import aws "shared:aws"
 import async "shared:async"
-import tls "shared:async/tls"
 import "core:encoding/json"
 import "core:fmt"
 import "core:net"
@@ -71,8 +70,8 @@ answers: [Answer]string
 Site :: struct {
 	task:         async.Task,
 	server:       async.Server,
-	certificate:  ^tls.Certificate,
-	certificates: [1]^tls.Certificate,
+	certificate:  ^async.Certificate,
+	certificates: [1]^async.Certificate,
 	begun:        bool,
 	ready:        sync.Sema,
 	done:         sync.Sema,
@@ -197,7 +196,7 @@ site_done :: proc(data: rawptr) {
 	sync.post(&site.done)
 }
 
-certificate_load :: proc() -> ^tls.Certificate {
+certificate_load :: proc() -> ^async.Certificate {
 	chain, chain_error := os.read_entire_file(CERTIFICATE, context.allocator)
 	key, key_error := os.read_entire_file(PRIVATE_KEY, context.allocator)
 	if chain_error != nil || key_error != nil {
@@ -205,7 +204,7 @@ certificate_load :: proc() -> ^tls.Certificate {
 	}
 	defer delete(chain)
 	defer delete(key)
-	certificate, certificate_error := tls.certificate_from_pem(chain, key, context.allocator)
+	certificate, certificate_error := async.certificate_from_pem(chain, key, context.allocator)
 	if certificate_error != nil {
 		fail("TLS fixture certificate rejected: %v", certificate_error)
 	}
@@ -285,7 +284,7 @@ main :: proc() {
 	defer free(site)
 	site.certificate = certificate_load()
 	site.certificates[0] = site.certificate
-	defer if tls.certificate_destroy(site.certificate) != nil {
+	defer if async.certificate_destroy(site.certificate) != nil {
 		fail("TLS fixture certificate not released")
 	}
 	site.task = {

@@ -14,8 +14,8 @@ HTTP_Execute :: proc(request: HTTP_Request) -> ([]u8, HTTP_Result)
 // A request header. An empty value is sent.
 HTTP_Header :: async.HTTP_Header
 
-// One buffered request: async's shared request, and how to send it. CONNECT, TRACE
-// and an unknown method are refused, and so is a request with trailers. Optional
+// One buffered request: async's shared request, and how to send it. Any method but
+// GET, HEAD, PUT, POST, PATCH, DELETE and OPTIONS is refused, and so are trailers. Optional
 // upload_file streams upload_size bytes instead of body.
 // response_bytes_max of 0 means HTTP_RESPONSE_LIMIT. A zero response_allocator
 // copies the body into context.temp_allocator; a set allocator owns it.
@@ -204,9 +204,10 @@ http_request_validate :: proc(request: HTTP_Request) -> surf.HTTP_Error {
 	if !request.allow_http && !parsed.secure {
 		return http_refused(.Insecure_URL)
 	}
-	// A tunnel, a TRACE and an unknown method are nothing AWS answers.
+	// AWS answers no other method.
 	#partial switch request.method {
-	case .CONNECT, .TRACE, .Other:
+	case .GET, .HEAD, .PUT, .POST, .PATCH, .DELETE, .OPTIONS:
+	case:
 		return http_refused(.Invalid_Method)
 	}
 	if request.timeout_ms <= 0 || request.timeout_ms > HTTP_TIMEOUT_MAX_MS || request.upload_size < 0 {

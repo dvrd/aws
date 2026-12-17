@@ -17,7 +17,7 @@ http_execute_default_refuses_before_dialing :: proc(t: ^testing.T) {
 		{{method = .GET, url = "ftp://127.0.0.1/", timeout_ms = 1000}, .Invalid_URL},
 		{{method = .CONNECT, url = "https://127.0.0.1:9/", timeout_ms = 1000}, .Invalid_Method},
 		{{method = .TRACE, url = "https://127.0.0.1:9/", timeout_ms = 1000}, .Invalid_Method},
-		{{method = .Other, url = "https://127.0.0.1:9/", timeout_ms = 1000}, .Invalid_Method},
+		{{method = .Unknown, url = "https://127.0.0.1:9/", timeout_ms = 1000}, .Invalid_Method},
 		{{method = .GET, url = "https://127.0.0.1:9/", timeout_ms = 0}, .Invalid_Config},
 		{{method = .GET, url = "https://127.0.0.1:9/", timeout_ms = 120001}, .Invalid_Config},
 		{{method = .PUT, url = "https://127.0.0.1:9/", timeout_ms = 1000, upload_size = -1}, .Invalid_Config},
@@ -74,6 +74,7 @@ http_requests_allow_the_methods_aws_answers :: proc(t: ^testing.T) {
 			timeout_ms = 1000,
 		}
 		refused := network_client.error_cause(http_request_validate(request)) == async.HTTP_Error.Invalid_Method
-		testing.expect_value(t, refused, method == .CONNECT || method == .TRACE || method == .Other)
+		allowed := bit_set[async.HTTP_Method]{.GET, .HEAD, .PUT, .POST, .PATCH, .DELETE, .OPTIONS}
+		testing.expect_value(t, refused, method not_in allowed)
 	}
 }

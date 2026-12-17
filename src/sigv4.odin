@@ -41,8 +41,8 @@ sigv4_sign :: proc(secret: string, input: Sigv4_Input, signature: ^[64]u8) {
 		assert(input.headers[i - 1].name < input.headers[i].name, "SigV4 headers must be sorted by name")
 	}
 
-	// .Other has no text, so it would sign a request nobody can send.
-	assert(input.method != .Other)
+	// .Unknown has no text, so it would sign a request nobody can send.
+	assert(input.method != .Unknown)
 	hasher: hash.Context
 	hash.init(&hasher, .SHA256)
 	sigv4_update(&hasher, async.http_method_text(input.method), "\n", input.path, "\n", input.query, "\n")

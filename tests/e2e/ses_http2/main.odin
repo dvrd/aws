@@ -106,7 +106,7 @@ handle :: proc(r: ^async.Server_Request, w: ^async.Server_Response, user: rawptr
 	}
 	seen.requests += 1
 	request_check(r)
-	status := 400 if current == .Rejected else 200
+	status := async.HTTP_Status.Bad_Request if current == .Rejected else .OK
 	headers := []async.HTTP_Header{{name = "content-type", value = "application/json"}}
 	if async.response_text(w, status, answers[current], headers) != nil {
 		seen.failure = "answer not sent"
@@ -122,7 +122,7 @@ request_check :: proc(r: ^async.Server_Request) {
 	_, has_date := async.request_header(r, "x-amz-date")
 	token, _ := async.request_header(r, "x-amz-security-token")
 	seen.signed =
-		async.request_method(r) == "POST" &&
+		async.request_method(r) == .POST &&
 		async.request_path(r) == SES_PATH &&
 		content_type == "application/json" &&
 		has_authorization &&

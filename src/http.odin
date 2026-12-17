@@ -12,9 +12,7 @@ import "shared:surf"
 HTTP_Execute :: proc(request: HTTP_Request) -> ([]u8, HTTP_Result)
 
 // A request header. An empty value is sent.
-HTTP_Header :: struct {
-	name, value: string,
-}
+HTTP_Header :: async.HTTP_Header
 
 // One buffered request. Optional upload_file streams upload_size bytes instead of body.
 // response_bytes_max of 0 means HTTP_RESPONSE_LIMIT. A zero response_allocator
@@ -50,7 +48,7 @@ HTTP_TIMEOUT_MAX_MS :: 120000
 // body is at most response_bytes_max bytes, or HTTP_RESPONSE_LIMIT when that is 0.
 // A set response_allocator owns the body; otherwise it is copied into context.temp_allocator.
 http_execute_default :: proc(request: HTTP_Request) -> ([]u8, HTTP_Result) {
-	if failure := http_request_validate(request); failure.kind != .None {
+	if failure := http_request_validate(request); failure.cause != nil {
 		return nil, {error = failure}
 	}
 	target := request.url
@@ -66,9 +64,8 @@ http_execute_default :: proc(request: HTTP_Request) -> ([]u8, HTTP_Result) {
 	if !known {
 		return nil, {error = http_refused(.Invalid_Method)}
 	}
-	fields, wire_error := http_headers_wire(request.headers)
-	if wire_error.kind != .None {
-		return nil, {error = wire_error}
+	if failure := http_headers_validate(request.headers); failure.cause != nil {
+		return nil, {error = failure}
 	}
 	// Only PUT and POST carry the body, and an upload file replaces it.
 	payload := request.body
@@ -77,26 +74,29 @@ http_execute_default :: proc(request: HTTP_Request) -> ([]u8, HTTP_Result) {
 	}
 	config := http_execute_config(request, parsed.secure)
 	// Kept until this procedure returns.
-	roots: ^surf.Trust_Roots
+	roots: ^async.Cert_Pool
 	defer if roots != nil {
-		surf.trust_roots_destroy(roots)
+		async.cert_pool_destroy(roots)
 		free(roots)
 	}
 	if request.ca_file != "" {
-		allocated, roots_error := new(surf.Trust_Roots)
+		allocated, roots_error := new(async.Cert_Pool)
 		if roots_error != nil {
 			return nil, {error = http_allocation_error(roots_error)}
 		}
 		roots = allocated
-		if surf.trust_roots_load_file(roots, request.ca_file) != .None {
-			return nil, {error = {kind = .TLS_Failed, phase = .TLS, write_effect = .Not_Sent}}
+		if added, failure := async.cert_pool_load_file(roots, request.ca_file); !added {
+			if allocation, is_allocation := failure.(mem.Allocator_Error); is_allocation {
+				return nil, {error = http_allocation_error(allocation)}
+			}
+			return nil, {error = surf.http_failure(async.TLS_General_Error.Invalid_Trust_Roots, .TLS, .Not_Sent)}
 		}
 		config.tls.roots = roots
 	}
 	call := surf.Request {
 		method  = method,
 		url     = target,
-		headers = fields,
+		headers = request.headers,
 		body    = payload,
 	}
 	response: surf.Response
@@ -118,24 +118,20 @@ http_execute_default :: proc(request: HTTP_Request) -> ([]u8, HTTP_Result) {
 		response, error = surf.execute(call, config)
 	}
 	defer surf.response_destroy(&response)
-	if error.kind != .None {
-		return nil, {status = error.status, error = error}
+	if error.cause != nil {
+		return nil, {status = int(error.status), error = error}
 	}
+	status := int(response.status)
 	result := HTTP_Result {
-		status       = response.status,
-		ok           = response.status >= 200 && response.status < 300,
+		status       = status,
+		ok           = status >= 200 && status < 300,
 		transport_ok = true,
 	}
 	if owned {
 		data, taken_ok := s3_get_body_take(&response, request.response_allocator)
 		if !taken_ok {
 			result.ok, result.transport_ok = false, false
-			result.error = {
-				kind         = .Allocation_Failed,
-				phase        = .Read,
-				status       = result.status,
-				write_effect = .Response_Received,
-			}
+			result.error = http_body_allocation_error(.Out_Of_Memory, response.status)
 			return nil, result
 		}
 		return data, result
@@ -143,13 +139,7 @@ http_execute_default :: proc(request: HTTP_Request) -> ([]u8, HTTP_Result) {
 	data, copy_error := make([]u8, len(response.body), context.temp_allocator)
 	if copy_error != nil {
 		result.ok, result.transport_ok = false, false
-		result.error = {
-			kind         = .Allocation_Failed,
-			phase        = .Read,
-			allocation   = copy_error,
-			status       = result.status,
-			write_effect = .Response_Received,
-		}
+		result.error = http_body_allocation_error(copy_error, response.status)
 		return nil, result
 	}
 	copy(data, response.body)
@@ -182,26 +172,25 @@ http_execute_config :: proc(request: HTTP_Request, secure: bool) -> surf.Config 
 s3_get_body_take :: proc(response: ^surf.Response, allocator: mem.Allocator) -> (body: []u8, ok: bool) {
 	if len(response.body) > 0 {
 		chunk, take_error := surf.response_take_body(response)
-		if take_error.kind == .None {
-			owned := chunk._owned
+		if take_error == nil {
 			same_owner :=
-				owned.release == nil &&
-				owned.allocator.procedure != nil &&
-				owned.allocator.procedure == allocator.procedure
+				chunk.release == nil &&
+				chunk.allocator.procedure != nil &&
+				chunk.allocator.procedure == allocator.procedure
 			exact :=
 				same_owner &&
-				len(owned.storage) == len(chunk.data) &&
-				raw_data(owned.storage) == raw_data(chunk.data)
+				len(chunk.storage) == len(chunk.data) &&
+				raw_data(chunk.storage) == raw_data(chunk.data)
 			if exact {
 				return chunk.data, true
 			}
 			copied, allocation_error := make([]u8, len(chunk.data), allocator)
 			if allocation_error != nil {
-				surf.body_chunk_release(&chunk)
+				async.owned_destroy(&chunk)
 				return nil, false
 			}
 			copy(copied, chunk.data)
-			surf.body_chunk_release(&chunk)
+			async.owned_destroy(&chunk)
 			return copied, true
 		}
 	}
@@ -241,45 +230,45 @@ http_request_validate :: proc(request: HTTP_Request) -> surf.HTTP_Error {
 	return {}
 }
 
-// Copies headers into surf's type after the name and value checks. An empty
-// value is kept, and a value that passes is copied unchanged.
+// The name and value checks, made before anything is dialed.
 @(private)
-http_headers_wire :: proc(headers: []HTTP_Header) -> (fields: []surf.Header, error: surf.HTTP_Error) {
-	allocated, allocation := make([]surf.Header, len(headers), context.temp_allocator)
-	if allocation != nil {
-		return nil, http_allocation_error(allocation)
-	}
-	fields = allocated
-	for header, i in headers {
+http_headers_validate :: proc(headers: []HTTP_Header) -> surf.HTTP_Error {
+	for header in headers {
 		if !async.http_header_name_valid(header.name) || !async.http_header_value_valid(header.value) {
-			return nil, http_refused(.Invalid_Header)
+			return http_refused(.Invalid_Header)
 		}
-		fields[i] = {name = header.name, value = header.value}
 	}
-	return fields, {}
+	return {}
 }
 
 @(private)
-http_refused :: proc(kind: surf.HTTP_Error_Kind) -> surf.HTTP_Error {
-	return {kind = kind, phase = .Configuration, write_effect = .Not_Sent}
+http_refused :: proc(cause: async.HTTP_Error) -> surf.HTTP_Error {
+	return surf.http_failure(cause, .Configuration, .Not_Sent)
 }
 
-// http_url_parse returns a union: an HTTP cause surf already classifies, or an
-// allocator error. Anything else is refused as an invalid URL.
+// http_url_parse reports why the URL is refused, or an allocator error.
 @(private)
 http_url_refused :: proc(error: async.HTTP_Parse_Error) -> surf.HTTP_Error {
-	if kind, is_http := error.(async.HTTP_Error); is_http {
-		return http_refused(surf.http_error_kind(kind))
-	}
-	if allocation, is_allocation := error.(mem.Allocator_Error); is_allocation {
-		return http_allocation_error(allocation)
+	#partial switch cause in error {
+	case async.HTTP_Error:
+		return http_refused(cause)
+	case mem.Allocator_Error:
+		return http_allocation_error(cause)
 	}
 	return http_refused(.Invalid_URL)
 }
 
 @(private)
 http_allocation_error :: proc(error: mem.Allocator_Error) -> surf.HTTP_Error {
-	return {kind = .Allocation_Failed, phase = .Configuration, write_effect = .Not_Sent, allocation = error}
+	return surf.http_failure(error, .Configuration, .Not_Sent)
+}
+
+// The response arrived, and the copy of its body found no memory.
+@(private)
+http_body_allocation_error :: proc(error: mem.Allocator_Error, status: async.HTTP_Status) -> surf.HTTP_Error {
+	failure := surf.http_failure(error, .Read, .Response_Received)
+	failure.status = status
+	return failure
 }
 
 @(private)

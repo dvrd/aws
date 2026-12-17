@@ -1,5 +1,9 @@
 package aws
 
+import "shared:async"
+import "core:net"
+import "core:io"
+import "core:crypto/x509"
 import network_client "shared:surf"
 import "core:bytes"
 import "core:crypto/hash"
@@ -161,7 +165,7 @@ s3_at_operations_emit_deterministic_signed_wire_and_preserve_outcomes :: proc(t:
 		t = t,
 		method = "PUT",
 		signature = "ed63c9a16fbbdfc2127f409b79ffce52deaaea62ab8d39048ca5fc8d256e5b26",
-		result = {status = 503, error = {kind = .IO_Failed, phase = .Read, write_effect = .Unknown}},
+		result = {status = 503, error = network_client.http_failure(net.TCP_Recv_Error.Connection_Closed, .Read)},
 	}
 
 	s3_time_fixture = &fixture
@@ -617,7 +621,7 @@ s3_get_fixture_execute :: proc(request: HTTP_Request) -> ([]u8, HTTP_Result) {
 		transport_ok = s.status != 0,
 	}
 	if s.error == .Too_Large {
-		result.error.kind = .Body_Oversized
+		result.error = network_client.http_failure(async.HTTP_Error.Body_Oversized)
 	} else if s.error == .Unavailable {
 		result.ok = false
 	}
@@ -789,13 +793,15 @@ http_execute_rejects_invalid_bounds_and_header_injection :: proc(t: ^testing.T) 
 		request := base
 		request.response_bytes_max = bound
 		body, result := http_execute_default(request)
-		testing.expect(t, body == nil && result.status == 0 && result.error.kind == .Invalid_Config)
+		testing.expect(t, body == nil && result.status == 0)
+		testing.expect(t, network_client.error_cause(result.error) == async.HTTP_Error.Invalid_Config)
 	}
 	for timeout in ([]i64{0, S3_GET_TIMEOUT_MS + 1}) {
 		request := base
 		request.timeout_ms = timeout
 		body, result := http_execute_default(request)
-		testing.expect(t, body == nil && result.status == 0 && result.error.kind == .Invalid_Config)
+		testing.expect(t, body == nil && result.status == 0)
+		testing.expect(t, network_client.error_cause(result.error) == async.HTTP_Error.Invalid_Config)
 	}
 	for header in ([]HTTP_Header{
 		{name = "", value = "empty-name"},
@@ -806,7 +812,8 @@ http_execute_rejects_invalid_bounds_and_header_injection :: proc(t: ^testing.T) 
 		one := [1]HTTP_Header{header}
 		request.headers = one[:]
 		body, result := http_execute_default(request)
-		testing.expect(t, body == nil && result.status == 0 && result.error.kind == .Invalid_Header)
+		testing.expect(t, body == nil && result.status == 0)
+		testing.expect(t, network_client.error_cause(result.error) == async.HTTP_Error.Invalid_Header)
 	}
 }
 
@@ -819,7 +826,7 @@ http_execute_trusts_platform_roots_until_a_ca_file_is_set :: proc(t: ^testing.T)
 	}
 	config := http_execute_config(request, true)
 	testing.expect(t, config.tls.roots == nil, "nil roots are the platform's roots")
-	testing.expect(t, config.tls.client_credentials == nil && config.tls.session_cache == nil)
+	testing.expect(t, config.tls.certificates == nil && config.tls.session_cache == nil)
 	testing.expect_value(t, config.max_body_size, HTTP_RESPONSE_LIMIT)
 	testing.expect(t, !config.allow_http && config.max_redirects == 0 && !config.http3)
 	request.response_bytes_max = 1
@@ -1438,10 +1445,23 @@ put_and_delete_report_typed_outcomes :: proc(t: ^testing.T) {
 		{{status = 503, transport_ok = true}, {503, .Unavailable, .Response_Received}},
 		{{status = 429, transport_ok = true}, {429, .Unavailable, .Response_Received}},
 		{{status = 200, ok = false}, {200, .Unavailable, .Response_Received}},
-		{{status = 0, error = {kind = .IO_Failed, write_effect = .Unknown}}, {0, .Unavailable, .Unknown}},
-		{{status = 0, error = {kind = .Invalid_Config, write_effect = .Not_Sent}}, {0, .Invalid_Input, .Not_Sent}},
 		{
-			{status = 0, error = {kind = .TLS_Failed, tls_error = .Unknown_CA, write_effect = .Not_Sent}},
+			{status = 0, error = network_client.http_failure(net.TCP_Recv_Error.Connection_Closed)},
+			{0, .Unavailable, .Unknown},
+		},
+		{
+			{
+				status = 0,
+				error = network_client.http_failure(
+					async.HTTP_Error.Invalid_Config,
+					.Configuration,
+					.Not_Sent,
+				),
+			},
+			{0, .Invalid_Input, .Not_Sent},
+		},
+		{
+			{status = 0, error = network_client.http_failure(async.TLS_Protocol_Error.Unknown_Ca, .TLS, .Not_Sent)},
 			{0, .Rejected, .Not_Sent},
 		},
 		{{status = 0}, {0, .Unavailable, .Unknown}},
@@ -1521,7 +1541,7 @@ status_classifier_matches_the_documented_rule :: proc(t: ^testing.T) {
 s3_test_response :: proc(payload: string, body_length: int, capacity := 4096) -> network_client.Response {
 	storage := make([dynamic]u8, 0, capacity, context.allocator)
 	append(&storage, payload)
-	return {status = 200, allocator = context.allocator, body_storage = storage, body = storage[:body_length]}
+	return {status = .OK, allocator = context.allocator, body_storage = storage, body = storage[:body_length]}
 }
 
 // Records each Free's old_size. The tracking allocator stores the size it saw at
@@ -1650,74 +1670,63 @@ s3_get_body_hand_over_frees_exactly_once :: proc(t: ^testing.T) {
 
 @(test)
 s3_transport_errors_say_whether_to_retry :: proc(t: ^testing.T) {
-	Case :: struct {
-		failure: network_client.HTTP_Error,
-		want:    S3_Error,
+	expect :: proc(t: ^testing.T, cause: network_client.Error, want: S3_Error) {
+		got := s3_transport_error({cause = cause})
+		testing.expectf(t, got == want, "%v -> %v, want %v", cause, got, want)
 	}
-	cases := make([dynamic]Case)
-	defer delete(cases)
-	append(
-		&cases,
-		..[]Case {
-			{{kind = .None}, .Unavailable},
-			{{kind = .Invalid_URL}, .Invalid_Input},
-			{{kind = .Insecure_URL}, .Invalid_Input},
-			{{kind = .Invalid_Config}, .Invalid_Input},
-			{{kind = .Invalid_Method}, .Invalid_Input},
-			{{kind = .Invalid_Header}, .Invalid_Input},
-			{{kind = .Reserved_Header}, .Invalid_Input},
-			{{kind = .Address_Rejected}, .Invalid_Input},
-			{{kind = .Redirect_Limit}, .Rejected},
-			{{kind = .Invalid_Redirect}, .Rejected},
-			{{kind = .Unsafe_Redirect}, .Rejected},
-			{{kind = .Body_Oversized, status = 200}, .Too_Large},
-		},
-	)
-	// Each TLS failure is named once. A new surf value fails this switch until it has an outcome.
-	for alert in network_client.TLS_Failure {
-		want: S3_Error
-		switch alert {
-		case .Invalid_Server_Name, .Invalid_Config, .Invalid_Trust_Roots, .Credential_Failed:
+
+	expect(t, nil, .Unavailable)
+	expect(t, network_client.Request_Error.Redirect_Limit, .Rejected)
+	expect(t, network_client.Request_Error.Invalid_Redirect, .Rejected)
+	expect(t, network_client.Request_Error.Unsafe_Redirect, .Rejected)
+	expect(t, network_client.Request_Error.Unsupported_Content_Encoding, .Unavailable)
+	expect(t, io.Error.Unexpected_EOF, .Unavailable)
+
+	for cause in async.HTTP_Error {
+		want := S3_Error.Unavailable
+		#partial switch cause {
+		case .Invalid_URL, .Insecure_URL, .Invalid_Config, .Invalid_Method, .Invalid_Header, .Reserved_Header:
 			want = .Invalid_Input
-		case .Bad_Certificate, .Unsupported_Certificate, .Certificate_Revoked, .Certificate_Expired,
-		     .Certificate_Unknown, .Unknown_CA, .Protocol_Version, .Insufficient_Security:
-			want = .Rejected
-		case .None, .Invalid_State, .Client_Certificate_Unsupported, .Nonblocking_Socket,
-		     .Deadline_Unsupported, .Entropy_Unavailable, .Clock_Unavailable, .Key_Share_Failed,
-		     .Cancelled, .Limit_Exceeded, .Early_Data_Rejected, .Address_Refused,
-		     .Name_Resolution_Failed, .Close_Notify, .Unexpected_Message, .Bad_Record_Mac,
-		     .Record_Overflow, .Handshake_Failure, .Illegal_Parameter, .Access_Denied, .Decode_Error,
-		     .Decrypt_Error, .Internal_Error, .Inappropriate_Fallback, .User_Canceled,
-		     .Missing_Extension, .Unsupported_Extension, .Unrecognized_Name,
-		     .Bad_Certificate_Status_Response, .Unknown_PSK_Identity, .Certificate_Required,
-		     .General_Alert, .No_Application_Protocol, .Transport, .Allocation_Failed:
-			want = .Unavailable
+		case .Body_Oversized:
+			want = .Too_Large
 		}
-		append(&cases, Case{{kind = .TLS_Failed, tls_error = alert}, want})
+		expect(t, async.Error(cause), want)
 	}
-	append(
-		&cases,
-		..[]Case {
-			{{kind = .Dial_Failed}, .Unavailable},
-			{{kind = .IO_Failed}, .Unavailable},
-			{{kind = .Deadline_Failed}, .Unavailable},
-			{{kind = .Unexpected_EOF}, .Unavailable},
-			{{kind = .Invalid_Chunk}, .Unavailable},
-			{{kind = .Allocation_Failed}, .Unavailable},
-		},
-	)
-	for c in cases {
-		got := s3_transport_error(c.failure)
-		testing.expectf(
-			t,
-			got == c.want,
-			"%v %v -> %v, want %v",
-			c.failure.kind,
-			c.failure.tls_error,
-			got,
-			c.want,
-		)
+	for cause in async.TLS_Protocol_Error {
+		want := S3_Error.Unavailable
+		#partial switch cause {
+		case .Bad_Certificate, .Unsupported_Certificate, .Certificate_Revoked, .Certificate_Expired,
+		     .Certificate_Unknown, .Unknown_Ca, .Protocol_Version, .Insufficient_Security:
+			want = .Rejected
+		}
+		expect(t, async.Error(cause), want)
 	}
+	for cause in async.TLS_General_Error {
+		want := S3_Error.Unavailable
+		#partial switch cause {
+		case .Invalid_SNI_Hostname, .Invalid_Input, .Invalid_Config, .Invalid_Trust_Roots:
+			want = .Invalid_Input
+		}
+		expect(t, async.Error(cause), want)
+	}
+
+	for cause in ([]async.Error {
+			.Deadline_Exceeded,
+			.Host_Cancelled,
+			.Capacity,
+			net.Dial_Error.Refused,
+			net.Resolve_Error.Unable_To_Resolve,
+			net.TCP_Recv_Error.Connection_Closed,
+			mem.Allocator_Error.Out_Of_Memory,
+		}) {
+		expect(t, cause, .Unavailable)
+	}
+
+	// The address policy and the configuration refuse every try.
+	expect(t, async.Error(async.General_Error.Policy_Refused), .Invalid_Input)
+	expect(t, async.Error(async.General_Error.Invalid_Config), .Invalid_Input)
+	expect(t, async.Error(async.Certificate_Error.Key_Mismatch), .Invalid_Input)
+	expect(t, async.Error(x509.Error.Expired), .Rejected)
 }
 
 // One signed request costs the header array, the line slice and one text buffer

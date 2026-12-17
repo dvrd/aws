@@ -6,6 +6,8 @@ import "core:fmt"
 import "core:os"
 import "core:strings"
 import "core:time"
+import "shared:async"
+import "shared:surf"
 
 Reason :: enum {
 	None,
@@ -71,7 +73,7 @@ capture_get :: proc(request: aws.HTTP_Request) -> ([]u8, aws.HTTP_Result) {
 	capture := cast(^Capture)context.user_ptr
 	assert(capture != nil)
 	if capture.calls != 0 {
-		return nil, {error = {kind = .Invalid_Config, phase = .Configuration, write_effect = .Not_Sent}}
+		return nil, {error = surf.http_failure(async.HTTP_Error.Invalid_Config, .Configuration, .Not_Sent)}
 	}
 	capture.calls += 1
 	forward := request

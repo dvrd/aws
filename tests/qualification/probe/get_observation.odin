@@ -3,6 +3,8 @@ package main
 import aws "shared:aws"
 import "core:encoding/xml"
 import "core:strings"
+import "shared:async"
+import "shared:surf"
 
 // Receipt values are enum names, never provider-controlled strings.
 S3_Observed_Code :: enum {
@@ -123,7 +125,7 @@ observed_error_code :: proc(body: []u8) -> S3_Observed_Code {
 observed_get :: proc(request: aws.HTTP_Request) -> ([]u8, aws.HTTP_Result) {
 	capture := cast(^S3_Read_Observation)context.user_ptr
 	if capture.calls != 0 {
-		return nil, {error = {kind = .Invalid_Config, phase = .Configuration, write_effect = .Not_Sent}}
+		return nil, {error = surf.http_failure(async.HTTP_Error.Invalid_Config, .Configuration, .Not_Sent)}
 	}
 	capture.calls = 1
 	previous := context.user_ptr

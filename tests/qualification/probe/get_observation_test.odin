@@ -3,6 +3,8 @@ import aws "shared:aws"
 import "core:encoding/json"
 import "core:strings"
 import "core:testing"
+import "shared:async"
+import "shared:surf"
 
 Observed_Fixture :: struct {
 	t:                    ^testing.T,
@@ -174,13 +176,14 @@ production_observer_uses_native_default_guards_and_refuses_second_execution :: p
 		timeout_ms = 0,
 	}
 	body, result := observed_get(request)
-	testing.expect(t, body == nil && result.status == 0 && result.error.kind == .Invalid_Config)
+	testing.expect(t, body == nil && result.status == 0)
+	testing.expect(t, surf.error_cause(result.error) == async.HTTP_Error.Invalid_Config)
 	direct, direct_result := aws.http_execute_default(request)
 	testing.expect(
 		t,
-		direct == nil && direct_result.status == result.status && direct_result.error.kind == result.error.kind,
+		direct == nil && direct_result.status == result.status && direct_result.error.cause == result.error.cause,
 	)
 	testing.expect(t, capture.calls == 1 && capture.status == 0 && capture.code == .None)
 	_, repeated := observed_get(request)
-	testing.expect(t, repeated.error.kind == .Invalid_Config && capture.calls == 1)
+	testing.expect(t, surf.error_cause(repeated.error) == async.HTTP_Error.Invalid_Config && capture.calls == 1)
 }

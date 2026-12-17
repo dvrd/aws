@@ -1,5 +1,6 @@
 package main
 
+import "core:net"
 import "core:fmt"
 import "core:mem"
 import "core:os"
@@ -54,7 +55,7 @@ metadata :: proc(request: aws.HTTP_Request) -> ([]u8, aws.HTTP_Result) {
 		assert(request.method == "GET" && request.url == "http://169.254.170.2/v2/credentials/fixture" && len(request.headers) == 0)
 	}
 	if mode == "transport-failure" {
-		return nil, {status = 503, error = {kind = .IO_Failed, phase = .Read, write_effect = .Unknown}}
+		return nil, {status = 503, error = surf.http_failure(net.TCP_Recv_Error.Connection_Closed, .Read)}
 	}
 	if mode == "malformed" {
 		return transmute([]u8)string("{bad"), {status = 200, ok = true, transport_ok = true}

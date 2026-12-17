@@ -6,6 +6,7 @@ import "core:crypto/sha2"
 import "core:fmt"
 import "core:strings"
 import "core:time"
+import "shared:async"
 
 PAYLOAD_PREFIX :: "odin-aws-qualification:"
 Probe_Executors :: struct {
@@ -33,7 +34,7 @@ ses_capture :: proc(request: aws.HTTP_Request) -> ([]u8, aws.HTTP_Result) {
 	   request.upload_file != nil ||
 	   request.upload_size != 0 ||
 	   len(request.body) > 4096 {
-		return nil, {error = {kind = .Invalid_Config, write_effect = .Not_Sent}}
+		return nil, {error = surf.http_failure(async.HTTP_Error.Invalid_Config, .Configuration, .Not_Sent)}
 	}
 	capture.called = true
 	forward := request

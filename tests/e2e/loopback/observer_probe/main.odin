@@ -20,7 +20,7 @@ main :: proc() {
 		},
 	)
 	defer delete(body)
-	assert(result.status == 0 && result.error.kind != .None && capture.calls == 1 && capture.code == .None)
+	assert(result.status == 0 && result.error.cause != nil && capture.calls == 1 && capture.code == .None)
 	data, encoded := json.marshal(capture.calls)
 	assert(encoded == nil)
 	defer delete(data)

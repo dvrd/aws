@@ -1,5 +1,7 @@
 package main
 
+import "shared:surf"
+import "core:net"
 import aws "shared:aws"
 import "core:strings"
 import "core:testing"
@@ -67,7 +69,7 @@ fixture_write :: proc(request: aws.HTTP_Request) -> ([]u8, aws.HTTP_Result) {
 		testing.expect(fixture.t, strings.contains(string(request.body), `"ToAddresses":["success@simulator.amazonses.com"]`))
 
 		if fixture.ses_unknown {
-			return nil, {error = {kind = .IO_Failed, write_effect = .Unknown}}
+			return nil, {error = surf.http_failure(net.TCP_Recv_Error.Connection_Closed)}
 		}
 
 		return transmute([]u8)string(`{"MessageId":"fixture-message"}`), {ok = true, status = 200}
@@ -84,7 +86,7 @@ fixture_write :: proc(request: aws.HTTP_Request) -> ([]u8, aws.HTTP_Result) {
 		testing.expect_value(fixture.t, string(request.body), expected)
 
 		if fixture.put_unknown {
-			return nil, {error = {kind = .IO_Failed, write_effect = .Unknown}}
+			return nil, {error = surf.http_failure(net.TCP_Recv_Error.Connection_Closed)}
 		}
 
 		return nil, {ok = true, status = 200}
@@ -95,7 +97,7 @@ fixture_write :: proc(request: aws.HTTP_Request) -> ([]u8, aws.HTTP_Result) {
 		fixture.object = .Absent
 	}
 	if fixture.delete_unknown {
-		return nil, {error = {kind = .IO_Failed, write_effect = .Unknown}}
+		return nil, {error = surf.http_failure(net.TCP_Recv_Error.Connection_Closed)}
 	}
 	return nil, {ok = true, status = 204}
 }

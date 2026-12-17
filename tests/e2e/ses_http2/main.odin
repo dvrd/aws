@@ -116,7 +116,7 @@ handle :: proc(r: ^async.Server_Request, w: ^async.Server_Response, user: rawptr
 
 // Records whether the request is the signed SES send the probe made, over HTTP/2.
 request_check :: proc(r: ^async.Server_Request) {
-	seen.http2 = async.request_protocol(r) == .H2
+	seen.http2 = async.request_protocol(r) == .HTTP2
 	content_type, _ := async.request_header(r, "content-type")
 	authorization, has_authorization := async.request_header(r, "authorization")
 	_, has_date := async.request_header(r, "x-amz-date")
@@ -175,7 +175,7 @@ site_resume :: proc(data: rawptr) -> async.Resume_Result {
 		config := async.Server_Config {
 			endpoint  = {net.IP4_Loopback, 0},
 			tls       = async.Accept_TLS_Config{certificates = site.certificates[:]},
-			protocols = {.H2},
+			protocols = {.HTTP2},
 		}
 		site.error = async.server_begin(&site.server, &site.task, config, handle, site)
 		sync.post(&site.ready)

@@ -1,5 +1,6 @@
 package aws
 
+import "core:crypto/x509"
 import "core:crypto/hash"
 import "core:encoding/hex"
 import "core:fmt"
@@ -9,6 +10,7 @@ import "core:os"
 import "core:strings"
 import "core:sync"
 import "core:time"
+import "shared:async"
 import "shared:surf"
 
 // Without an endpoint the request goes to https://<bucket>.s3.<region>..., or path style
@@ -925,38 +927,54 @@ s3_status_error :: proc(status: int) -> S3_Error {
 	return .Rejected
 }
 
-// The error for a request that got no usable HTTP answer. The switch is complete
-// on purpose: a new Surf error kind fails to compile until it is classified.
+// The error for a request that got no usable HTTP answer. A failure that a
+// second try cannot change is Invalid_Input or Rejected; any other is Unavailable.
 @(private)
 s3_transport_error :: proc(failure: surf.HTTP_Error) -> S3_Error {
-	switch failure.kind {
-	case .Invalid_URL,
-	     .Insecure_URL,
-	     .Invalid_Config,
-	     .Invalid_Method,
-	     .Invalid_Header,
-	     .Reserved_Header,
-	     .Address_Rejected:
-		return .Invalid_Input
-	case .Redirect_Limit, .Invalid_Redirect, .Unsafe_Redirect:
-		return .Rejected
-	case .Body_Oversized:
-		return .Too_Large
-	case .TLS_Failed:
-		#partial switch failure.tls_error {
-		case .Invalid_Server_Name, .Invalid_Config, .Invalid_Trust_Roots, .Credential_Failed:
+	if reason, is_request := failure.cause.(surf.Request_Error); is_request {
+		return .Unavailable if reason == .Unsupported_Content_Encoding else .Rejected
+	}
+	#partial switch cause in surf.error_cause(failure) {
+	case async.HTTP_Error:
+		return s3_http_error(cause)
+	case async.General_Error:
+		if cause == .Invalid_Config || cause == .Policy_Refused {
 			return .Invalid_Input
+		}
+	case async.TLS_General_Error:
+		#partial switch cause {
+		case .Invalid_SNI_Hostname, .Invalid_Input, .Invalid_Config, .Invalid_Trust_Roots:
+			return .Invalid_Input
+		}
+	case async.Certificate_Error:
+		return .Invalid_Input
+	case async.TLS_Protocol_Error:
+		#partial switch cause {
 		case .Bad_Certificate,
 		     .Unsupported_Certificate,
 		     .Certificate_Revoked,
 		     .Certificate_Expired,
 		     .Certificate_Unknown,
-		     .Unknown_CA,
+		     .Unknown_Ca,
 		     .Protocol_Version,
 		     .Insufficient_Security:
 			return .Rejected
 		}
-		return .Unavailable
+	case x509.Error:
+		return .Rejected
+	}
+	return .Unavailable
+}
+
+// The switch is complete on purpose: a new async error fails to compile until
+// it is classified.
+@(private)
+s3_http_error :: proc(error: async.HTTP_Error) -> S3_Error {
+	switch error {
+	case .Invalid_URL, .Insecure_URL, .Invalid_Config, .Invalid_Method, .Invalid_Header, .Reserved_Header:
+		return .Invalid_Input
+	case .Body_Oversized:
+		return .Too_Large
 	case .None,
 	     .Header_Incomplete,
 	     .Header_Oversized,
@@ -971,12 +989,9 @@ s3_transport_error :: proc(failure: surf.HTTP_Error) -> S3_Error {
 	     .No_Progress,
 	     .Destination_Undersized,
 	     .Overlapping_Buffers,
-	     .Allocation_Failed,
-	     .Dial_Failed,
 	     .IO_Failed,
 	     .Deadline_Failed,
 	     .Too_Many_Informational,
-	     .Unsupported_Content_Encoding,
 	     .Content_Decoding_Failed:
 		return .Unavailable
 	}
@@ -1054,7 +1069,7 @@ s3_get :: proc(
 	error := s3_status_error(result.status)
 	if result.status == 0 {
 		error = s3_transport_error(result.error)
-	} else if error == .None && result.error.kind == .Body_Oversized {
+	} else if error == .None && surf.error_cause(result.error) == async.HTTP_Error.Body_Oversized {
 		error = .Too_Large
 	} else if error == .None && !result.ok {
 		error = .Unavailable

@@ -5,9 +5,6 @@ import "core:fmt"
 import "core:os"
 import "core:strings"
 
-// Checks the SigV4 reference signatures by recomputing them with OpenSSL,
-// independently of the library and of Odin's own HMAC, using public synthetic
-// AWS example credentials. It compares; it never regenerates them.
 SIGNATURE_SECRET :: "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"
 SIGNATURE_STAMP :: "20130524T000000Z"
 SIGNATURE_REGION :: "us-east-1"
@@ -18,7 +15,6 @@ Signatures :: struct {
 	ok:   bool,
 }
 
-// `openssl dgst -sha256 [-mac HMAC -macopt hexkey:KEY]` over text.
 openssl_digest :: proc(state: ^Signatures, text: string, key := "") -> string {
 	input := fmt.aprintf("%s/input", state.work)
 	if os.write_entire_file(input, text) != nil {
@@ -104,8 +100,6 @@ signatures_command :: proc(arguments: []string) -> int {
 		),
 		"ses",
 	)
-	// botocore 2.34.40 signs the same request to the same value
-	// (tests/conformance/botocore_test.odin).
 	if !state.ok || ses != "e99a4c5a7187beeb1818b101c484bbee3869e6b24eac0d093e2111c1a4ce0153" {
 		return fail("SES signature mismatch")
 	}

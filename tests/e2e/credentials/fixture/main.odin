@@ -113,8 +113,6 @@ main :: proc() {
 		assert(tracker.total_memory_allocated < 65536, "oversize credential bytes allocated before rejection")
 	}
 
-	// Synthetic process-only environment changes prove per-operation rotation;
-	// metadata's provider is still fake and no real configuration is consulted.
 	if mode == "environment" {
 		assert(os.set_env("AWS_ACCESS_KEY_ID", "rotated-key") == nil)
 		next, good := aws.aws_credentials_with_http(metadata)

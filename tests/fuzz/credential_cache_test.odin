@@ -7,13 +7,6 @@ import "core:strings"
 import "core:testing"
 import "core:time"
 
-// Seeded single-thread schedules for the credential cache. The blocking
-// credential_lease waiter path stays covered by the unit tests and by
-// tests/stress/credential_cache_test.odin.
-//
-// The provider runs with the mutex released. Its callback, chosen from the
-// seed, leases, releases, jumps the clock, or starts a second refresh.
-
 FUZZ_CACHE_SEED :: 0x6a09e667f3bcc909
 FUZZ_CACHE_ROUNDS :: 500
 FUZZ_CACHE_TRIPLE :: 27
@@ -183,7 +176,6 @@ fuzz_cache_seconds :: proc(seconds: int) -> time.Duration {
 	return time.Duration(i64(seconds) * i64(time.Second))
 }
 
-// One arm lands on the expiry skew. A lease one second past it is then reachable.
 fuzz_cache_advance :: proc(state: ^Fuzz_Cache) -> int {
 	switch int(fuzz_next(&state.fuzz) % 4) {
 	case 0:

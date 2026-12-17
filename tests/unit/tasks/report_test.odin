@@ -5,7 +5,6 @@ import "core:strings"
 import "core:testing"
 import "core:time"
 
-// Unit tests of cmd/tasks/report.odin: parsing what steps log, and what the report shows.
 @(test)
 odin_state_lines_name_the_test_and_its_state :: proc(t: ^testing.T) {
 	line := "[INFO ] --- [2026-11-29 15:44:00] Test #2 aws.signed_requests_match changed state to Running."
@@ -58,14 +57,13 @@ the_live_view_shows_slow_tests_with_their_timers :: proc(t: ^testing.T) {
 	append(&step.running, Report_Test{name = "aws.fresh", started = start})
 	append(&step.running, Report_Test{name = "aws.stuck", started = start})
 	later := time.tick_add(start, 5 * time.Second)
-	step.running[0].started = time.tick_add(start, 4 * time.Second) // 1 s old: not slow yet
+	step.running[0].started = time.tick_add(start, 4 * time.Second)
 	lines := step_lines(&step, later, "*")
 	testing.expect_value(t, len(lines), 3)
 	testing.expect_value(t, lines[0], "  * tests/integration  3/10  5.0s  · odin test tests/integration")
 	testing.expect_value(t, lines[1], "      * aws.stuck  5.0s")
 	testing.expect_value(t, lines[2], "      + 1 more running")
 	testing.expect_value(t, running_text(step.running[:], later), "aws.fresh (1.0s), aws.stuck (5.0s)")
-	// Before its first test a suite is compiling.
 	waiting := Report_Step{name = "tests/fuzz", started = start, phase = "odin test tests/fuzz", total = 4}
 	compiling := "  * tests/fuzz  0/4  5.0s  · compiling (odin test tests/fuzz)"
 	testing.expect_value(t, step_lines(&waiting, later, "*")[0], compiling)

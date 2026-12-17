@@ -10,14 +10,10 @@ import "core:strings"
 import "core:sys/posix"
 import "core:time"
 
-// Base deadlines. AWS_TASK_TIMEOUT_SCALE, a positive integer, multiplies both.
 BUILD_TIMEOUT :: 120 * time.Second
-// How long a program the tasks build may run: the native-errors driver, the consumer.
 RUN_TIMEOUT :: 120 * time.Second
 TIMEOUT_SCALE_ENV :: "AWS_TASK_TIMEOUT_SCALE"
 
-// The multiplier in AWS_TASK_TIMEOUT_SCALE. Empty is 1. ok is false when text is
-// not a positive base-10 integer, or when base * scale would overflow.
 timeout_scale_parse :: proc(text: string, base: time.Duration) -> (scale: int, ok: bool) {
 	if text == "" {
 		return 1, true
@@ -39,7 +35,6 @@ timeout_scale :: proc(base: time.Duration) -> (scale: int, ok: bool) {
 	return 1, true
 }
 
-// Stops the process when AWS_TASK_TIMEOUT_SCALE is not a positive integer.
 task_timeout :: proc(base: time.Duration) -> time.Duration {
 	scale, ok := timeout_scale(base)
 	if !ok {
@@ -56,7 +51,6 @@ compiler :: proc() -> string {
 	return "odin"
 }
 
-// The compiler as an absolute path, for digests and for children started elsewhere.
 compiler_path :: proc() -> string {
 	name := compiler()
 	if strings.contains_rune(name, '/') {
@@ -76,8 +70,6 @@ compiler_path :: proc() -> string {
 @(private = "file")
 shared_pinned: string
 
-// The collection the dependencies come from: WEBTOOLS_SHARED when it is set,
-// otherwise the pinned collection, which is fetched when this lock is new.
 shared_source :: proc() -> string {
 	if value, found := os.lookup_env("WEBTOOLS_SHARED", context.allocator); found && value != "" {
 		return value
@@ -93,8 +85,6 @@ shared_source :: proc() -> string {
 	return shared_pinned
 }
 
-
-// A private scratch directory with a resolved path. Remove it with os.remove_all.
 work_directory :: proc(name: string) -> (path: string, ok: bool) {
 	created, error := os.make_directory_temp("", fmt.aprintf("aws-%s-*", name), context.allocator)
 	if error != nil {
@@ -112,11 +102,8 @@ root_directory :: proc() -> string {
 	return directory
 }
 
-// Vet only this repository's packages. The dependencies are vetted in their own
-// repositories, and surf brings in the whole async root.
 VET_PACKAGES :: "-vet-packages:aws,main"
 
-// A collection with aws from this checkout and the pinned dependencies.
 stage_collection :: proc(work: string) -> (shared: string, ok: bool) {
 	shared = fmt.aprintf("%s/shared", work)
 	if os.make_directory(shared) != nil ||
@@ -156,7 +143,6 @@ clang_major :: proc(version_text: string) -> string {
 	return digits[:end]
 }
 
-// Prefer an explicit linker, then a versioned clang, then a matching system clang.
 sanitizer_clang_choose :: proc(
 	explicit, backend_major, system_major: string,
 	candidates: []string,
@@ -179,8 +165,6 @@ sanitizer_clang_choose :: proc(
 	return "", false, fmt.aprintf("need clang %s: install llvm@%s or set ODIN_CLANG_PATH", backend_major, backend_major)
 }
 
-// Sanitized builds link the sanitizer runtime of the linking clang, which must match Odin's
-// LLVM. Unless ODIN_CLANG_PATH is set, prefer a clang of that major version.
 sanitizer_clang_select :: proc() -> (ok: bool) {
 	explicit, _ := os.lookup_env("ODIN_CLANG_PATH", context.allocator)
 	report, report_code := output({compiler(), "report"})
@@ -210,22 +194,19 @@ sanitizer_clang_select :: proc() -> (ok: bool) {
 	return true
 }
 
-// One child process in its own session, so a deadline can end everything it
-// started. Descriptors left at zero are inherited.
 Spawn :: struct {
 	command:     []string,
 	directory:   string,
-	// When exact is set the child receives only environment ("NAME=value").
 	environment: []string,
 	exact:       bool,
-	output:      string, // file that receives stdout
-	errors:      string, // file that receives stderr; "&output" shares stdout
+	output:      string,
+	errors:      string,
 }
 
 Child :: struct {
 	pid:    posix.pid_t,
 	reaped: bool,
-	status: c.int, // valid when reaped
+	status: c.int,
 }
 
 spawn :: proc(options: Spawn) -> (child: Child, ok: bool) {
@@ -243,8 +224,6 @@ spawn :: proc(options: Spawn) -> (child: Child, ok: bool) {
 	if options.output != "" {
 		stdout = posix.open(strings.clone_to_cstring(options.output), {.WRONLY, .CREAT, .TRUNC}, {.IRUSR, .IWUSR})
 	} else if log := report_log(); log != "" {
-		// While a step runs, a child's output without a file of its own goes to the
-		// step's log, stderr included unless it has its own file.
 		stdout = posix.open(strings.clone_to_cstring(log), {.WRONLY, .CREAT, .APPEND}, {.IRUSR, .IWUSR})
 		if options.errors == "" {
 			stderr = posix.dup(stdout)
@@ -255,7 +234,6 @@ spawn :: proc(options: Spawn) -> (child: Child, ok: bool) {
 	}
 	pid := posix.fork()
 	if pid == 0 {
-		// Only system calls from here.
 		posix.setsid()
 		if options.directory != "" && posix.chdir(directory) != .OK {
 			posix._exit(126)
@@ -292,9 +270,6 @@ spawn :: proc(options: Spawn) -> (child: Child, ok: bool) {
 	return {pid = pid}, true
 }
 
-// The exit code of child, or finished == false after it outlived timeout and was
-// killed with its whole session. A zero timeout waits without limit. While a step
-// is reported it polls, so the live view keeps moving.
 wait :: proc(child: ^Child, timeout: time.Duration = 0) -> (code: int, finished: bool) {
 	started := time.tick_now()
 	polling := timeout > 0 || reporter.active
@@ -332,8 +307,6 @@ alive :: proc(child: ^Child) -> bool {
 	return false
 }
 
-// Ends the child and the session it started, and reaps it. The child is signalled
-// first because it may not have called setsid yet.
 stop :: proc(child: ^Child) {
 	if child.reaped {
 		return
@@ -353,8 +326,6 @@ stop :: proc(child: ^Child) {
 	}
 }
 
-// Runs a command with this process's output and returns its exit code; 124 means
-// it outlived timeout. what names it in the report; empty describes the command.
 run :: proc(command: []string, directory := "", timeout: time.Duration = 0, what := "") -> int {
 	what := what if what != "" else command_describe(command)
 	report_phase(what)
@@ -370,7 +341,6 @@ run :: proc(command: []string, directory := "", timeout: time.Duration = 0, what
 	return code
 }
 
-// The standard output of a short command.
 output :: proc(command: []string, directory := "") -> (text: string, code: int) {
 	state, stdout, _, error := os.process_exec({command = command, working_dir = directory}, context.allocator)
 	if error != nil {
@@ -394,13 +364,11 @@ read_text :: proc(path: string) -> string {
 	return string(data)
 }
 
-// Creates a directory and its parents; an existing directory is fine.
 directory_ensure :: proc(path: string) -> bool {
 	os.make_directory_all(path)
 	return os.is_directory(path)
 }
 
-// Copies the non-hidden files of a directory tree.
 copy_tree :: proc(source, target: string, hidden := false) -> bool {
 	directory_ensure(target) or_return
 	entries, error := os.read_all_directory_by_path(source, context.allocator)
@@ -408,7 +376,6 @@ copy_tree :: proc(source, target: string, hidden := false) -> bool {
 		return false
 	}
 	for entry in entries {
-		// .git is never copied; other hidden entries only when asked for.
 		if entry.name == ".git" || !hidden && strings.has_prefix(entry.name, ".") {
 			continue
 		}
@@ -422,7 +389,6 @@ copy_tree :: proc(source, target: string, hidden := false) -> bool {
 	return true
 }
 
-// Splits "--name value" options from the rest. Unknown options are an error.
 option_value :: proc(arguments: []string, index: ^int) -> (value: string, ok: bool) {
 	if index^ + 1 >= len(arguments) {
 		return "", false

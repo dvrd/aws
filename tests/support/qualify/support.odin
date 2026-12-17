@@ -9,7 +9,6 @@ import "core:sys/posix"
 import "core:testing"
 import "core:time"
 
-// Owned offline fixtures only: no AWS CLI, provider requests or real keys.
 Test :: struct {
 	t:           ^testing.T,
 	arena:       virtual.Arena,
@@ -18,19 +17,16 @@ Test :: struct {
 	actions:     [dynamic]string,
 	variables:   map[string]string,
 	clock:       time.Duration,
-	// Knobs read by the launchers of individual tests.
 	verb:        string,
 	status:      i64,
 	kind:        string,
 	captures:    int,
-	// The last credential export a fake capture returned, to check it is wiped.
 	exported:    []u8,
 }
 
 ACCOUNT :: "123456789012"
 SECRET :: "fake-private-material"
 
-// Everything a test allocates lives in its arena, released by test_end.
 test_begin :: proc(test: ^Test, t: ^testing.T) -> mem.Allocator {
 	test.t = t
 	assert(virtual.arena_init_growing(&test.arena) == nil)
@@ -90,11 +86,9 @@ resource_default :: proc() -> json.Object {
 	return resource
 }
 
-// A state directory parent with a ready resource plan and a probe that exits 0.
 fixture :: proc(test: ^Test, write := true, ses := false, script := "#!/bin/sh\nexit 0\n") {
 	root, error := os.make_directory_temp("", "aws-qualification-*", context.allocator)
 	assert(error == nil)
-	// The runner refuses relative and linked paths, and TMPDIR is a link on macOS.
 	resolved := posix.realpath(strings.clone_to_cstring(root))
 	assert(resolved != nil)
 	test.root = strings.clone(string(resolved))
@@ -128,7 +122,6 @@ command :: proc(test: ^Test, name: string) -> (json.Object, Failure) {
 	return run(&test.runner)
 }
 
-// A native result as the probe prints it.
 result :: proc(ok := true, object := "Absent", effect := "Response_Received", verb := "") -> json.Object {
 	value := make(json.Object)
 	value["schema"] = json.Integer(1)
@@ -159,7 +152,6 @@ fake_credentials :: proc(runner: ^Runner, scope: json.Object, deadline: time.Dur
 	return {variables = variables}, .None
 }
 
-// Succeeds at every action after checking that its intent is already durable.
 launch_success :: proc(
 	runner: ^Runner,
 	state: json.Object,

@@ -4,9 +4,6 @@ import network_client "shared:surf"
 import "core:testing"
 import "shared:async"
 
-// Unit tests of src/http.odin: the default executor and header fields.
-
-// Requests http_execute_default refuses before anything is dialed.
 @(test)
 http_execute_default_refuses_before_dialing :: proc(t: ^testing.T) {
 	cases := []struct {
@@ -49,7 +46,6 @@ http_execute_default_refuses_before_dialing :: proc(t: ^testing.T) {
 	testing.expect_value(t, missing.error.write_effect, network_client.HTTP_Write_Effect.Not_Sent)
 }
 
-// A colon, surrounding spaces and an empty value are valid, and a line break is not.
 @(test)
 http_header_values_are_accepted_as_given :: proc(t: ^testing.T) {
 	headers := []HTTP_Header {

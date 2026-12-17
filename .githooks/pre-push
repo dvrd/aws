@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# The exported copies reuse the pinned dependencies this checkout has fetched.
 export AWS_TASKS_CACHE="${AWS_TASKS_CACHE:-$(git rev-parse --show-toplevel)/build/shared}"
 
 work=$(mktemp -d "${TMPDIR:-/tmp}/aws-pre-push.XXXXXX")
@@ -10,7 +9,6 @@ trap 'exit 1' HUP INT TERM
 
 while read -r local_ref local_oid remote_ref _; do
     [[ "$local_ref" != "(delete)" ]] || continue
-    # A tag may point directly to a tree or blob, with no commit to test.
     commit=$(git rev-parse --verify --quiet "$local_oid^{commit}") || {
         [[ "$local_ref" == refs/tags/* ]] && continue
         exit 1

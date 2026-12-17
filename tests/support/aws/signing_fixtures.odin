@@ -11,10 +11,6 @@ s3_sha256 :: proc(data: []byte) -> string {
 	return string(hex.encode(digest[:], allocator = context.temp_allocator))
 }
 
-// Signs a canonical request given as a string, under the given scope. The secret
-// and the keys derived from it stay on the stack and are erased before returning,
-// so no copy outlives the caller's credentials. The signers stream their canonical
-// requests through sigv4_sign instead; this form remains for fixtures.
 @(private)
 s3_signature :: proc(
 	secret, region, stamp, scope, canonical: string,

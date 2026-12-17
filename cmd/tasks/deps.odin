@@ -16,7 +16,6 @@ Pin :: struct {
 	name, source, tag, commit, hash: string,
 }
 
-// The packages recorded in .krs/packages.json under root.
 pins_read :: proc(root: string) -> (pins: []Pin, ok: bool) {
 	data, err := os.read_entire_file(fmt.aprintf("%s/.krs/packages.json", root), context.allocator)
 	if err != nil {
@@ -71,7 +70,6 @@ dep_list :: proc(root, directory: string, checkout: bool, files: ^[dynamic]strin
 	return true
 }
 
-// The map keys are install paths. Values are paths relative to the source root.
 dep_digest :: proc(root: string, files: map[string]string) -> (digest: string, ok: bool) {
 	paths := make([dynamic]string, 0, len(files))
 	for path in files {
@@ -98,7 +96,6 @@ dep_digest :: proc(root: string, files: map[string]string) -> (digest: string, o
 	return string(hex.encode(sum[:])), true
 }
 
-// Content hash of an installed copy under krs's hash_directory rule.
 hash_installed :: proc(directory: string) -> (digest: string, ok: bool) {
 	list: [dynamic]string
 	dep_list(directory, "", false, &list) or_return
@@ -173,8 +170,6 @@ dep_references :: proc(source, path, prefix: string, known: map[string]bool, sel
 	}
 }
 
-// The files of a checkout that krs installs for a release: install path to path in
-// the checkout.
 checkout_selection :: proc(checkout: string) -> (selected: map[string]string, ok: bool) {
 	list: [dynamic]string
 	dep_list(checkout, "", true, &list) or_return
@@ -222,14 +217,11 @@ checkout_selection :: proc(checkout: string) -> (selected: map[string]string, ok
 	return selected, true
 }
 
-// Content hash of a checkout's working tree under krs's release selection rule.
 hash_checkout :: proc(checkout: string) -> (digest: string, ok: bool) {
 	selected := checkout_selection(checkout) or_return
 	return dep_digest(checkout, selected)
 }
 
-// Where pinned collections are kept: build/shared in the checkout. AWS_TASKS_CACHE
-// names another place, which the pre-push hook uses to share the checkout's.
 pins_cache :: proc(root: string) -> string {
 	if value, found := os.lookup_env("AWS_TASKS_CACHE", context.allocator); found && value != "" {
 		return value
@@ -237,14 +229,12 @@ pins_cache :: proc(root: string) -> string {
 	return fmt.aprintf("%s/build/shared", root)
 }
 
-// The directory name of the collection a lock describes: its SHA-256.
 pins_key :: proc(lock: []u8) -> string {
 	sum: [32]u8
 	hash.hash(.SHA256, lock, sum[:])
 	return string(hex.encode(sum[:]))
 }
 
-// A source git can fetch without reading it as an option, and a full commit id.
 pin_fetchable :: proc(pin: Pin) -> bool {
 	if !strings.has_prefix(pin.source, "https://") && !strings.has_prefix(pin.source, "/") {
 		return false
@@ -260,7 +250,6 @@ pin_fetchable :: proc(pin: Pin) -> bool {
 	return true
 }
 
-// Exports the pinned commit of pin.source into a directory under work.
 pin_fetch :: proc(pin: Pin, work: string) -> (tree: string, ok: bool) {
 	if !pin_fetchable(pin) {
 		fail("%s: cannot fetch %s at %s", pin.name, pin.source, pin.commit)
@@ -285,8 +274,6 @@ pin_fetch :: proc(pin: Pin, work: string) -> (tree: string, ok: bool) {
 	return tree, true
 }
 
-// Copies what krs installs of tree into target; false unless the copy has the
-// pinned hash.
 pin_install :: proc(pin: Pin, tree, target: string) -> bool {
 	selected := checkout_selection(tree) or_return
 	for install, source in selected {
@@ -300,8 +287,6 @@ pin_install :: proc(pin: Pin, tree, target: string) -> bool {
 	return digest == pin.hash
 }
 
-// The collection holding exactly the pins of .krs/packages.json, fetched and checked the
-// first time a lock is seen, then reused from pins_cache(root).
 pinned_collection :: proc(root: string, cache := "") -> (path: string, ok: bool) {
 	lock, read_error := os.read_entire_file(fmt.aprintf("%s/.krs/packages.json", root), context.allocator)
 	if read_error != nil {
@@ -314,7 +299,6 @@ pinned_collection :: proc(root: string, cache := "") -> (path: string, ok: bool)
 		return path, true
 	}
 	directory_ensure(cache) or_return
-	// Built beside its final place, so that publishing it is one rename.
 	work, made := os.make_directory_temp(cache, "staging-*", context.allocator)
 	if made != nil {
 		return "", false
@@ -329,14 +313,12 @@ pinned_collection :: proc(root: string, cache := "") -> (path: string, ok: bool)
 			return "", false
 		}
 	}
-	// Another run may have published the same collection first.
 	if os.rename(stage, path) != nil && !os.is_directory(path) {
 		return "", false
 	}
 	return path, true
 }
 
-// Matches are reported immediately. The caller chooses how to report problems.
 deps_compare :: proc(pins: []Pin, shared: string) -> (problems: []string) {
 	found: [dynamic]string
 	for pin in pins {
@@ -371,7 +353,6 @@ deps_compare :: proc(pins: []Pin, shared: string) -> (problems: []string) {
 	return found[:]
 }
 
-// Compares the collection with the recorded pins. With --strict, drift fails.
 deps_command :: proc(arguments: []string) -> int {
 	strict := false
 	for argument in arguments {
@@ -396,7 +377,6 @@ deps_command :: proc(arguments: []string) -> int {
 	return 1 if strict && len(problems) > 0 else 0
 }
 
-// Fetches the pinned collection of this lock, or does nothing when it is there.
 deps_install_command :: proc(arguments: []string) -> int {
 	if len(arguments) > 0 {
 		fail("unknown option: %s", arguments[0])

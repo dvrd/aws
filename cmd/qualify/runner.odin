@@ -1,8 +1,3 @@
-// Finite native AWS qualification with explicit scratch resources and durable intent.
-//
-// Credentials come from the selected profile or an explicitly planned temporary
-// environment; S3 and SES operations run in the native probe. No keys, provider
-// bodies or URLs are logged.
 package main
 
 import "core:crypto"
@@ -115,8 +110,6 @@ Arguments :: struct {
 	allow_write, ses_identity_verified, live:   bool,
 }
 
-// The environment handed to the native probe. attestation is set only when the
-// credentials were checked against the planned role.
 Environment :: struct {
 	variables:   map[string]string,
 	attestation: json.Object,
@@ -146,8 +139,6 @@ Capture :: #type proc(
 	Failure,
 )
 
-// One command and the seams it reaches the outside world through. Deadlines are
-// durations on monotonic, which only ever moves forward.
 Runner :: struct {
 	arguments:   Arguments,
 	launch:      Launch,
@@ -228,13 +219,11 @@ hex_valid :: proc(text: string, size: int) -> bool {
 	return characters_valid(text, size, size, is_hex)
 }
 
-// webtools-qualification-<3..40 of a-z 0-9 ->
 bucket_valid :: proc(text: string) -> bool {
 	prefix :: "webtools-qualification-"
 	return strings.has_prefix(text, prefix) && characters_valid(text[len(prefix):], 3, 40, is_bucket_character)
 }
 
-// Two letters, letters, one digit: us-east-1.
 region_valid :: proc(text: string) -> bool {
 	size := len(text)
 	return(
@@ -247,7 +236,6 @@ region_valid :: proc(text: string) -> bool {
 	)
 }
 
-// qualification/<32 hex>/
 prefix_valid :: proc(text: string) -> bool {
 	prefix :: "qualification/"
 	return(
@@ -276,8 +264,6 @@ sender_valid :: proc(text: string) -> bool {
 	return at >= 0 && sender_part_valid(text[:at]) && sender_part_valid(text[at + 1:])
 }
 
-// arn:aws:iam::<account>:role/<1..64 role characters>
-// Qualification attests the commercial partition only; arn:aws-cn and arn:aws-us-gov do not match.
 role_valid :: proc(role, account: string) -> bool {
 	prefix := strings.concatenate({"arn:aws:iam::", account, ":role/"})
 	return strings.has_prefix(role, prefix) && characters_valid(role[len(prefix):], 1, 64, is_role_character)
@@ -311,14 +297,12 @@ scope_valid :: proc(scope: json.Object) -> Failure {
 	if !sender_set || allow_ses && !sender_valid(sender) || !allow_ses && sender != "" {
 		return .SES_Policy_Invalid
 	}
-	// SES is sent only after the S3 round trip, which needs write access.
 	if allow_ses && !allow_write {
 		return .SES_Policy_Invalid
 	}
 	return .None
 }
 
-// The role a temporary environment must hold. bound is false for a plain profile.
 credential_policy :: proc(
 	resource: json.Object,
 	account: string,
@@ -346,8 +330,6 @@ credential_policy :: proc(
 	return policy, true, .None
 }
 
-// scope with the planned credential policy merged in, after checking that the
-// policy file is still the one the plan bound.
 bound_credential_scope :: proc(runner: ^Runner, state, scope: json.Object) -> (bound: json.Object, failure: Failure) {
 	path := state_file(runner, "credential-policy.json")
 	expected, planned := state["credential_policy_sha256"]
@@ -382,7 +364,6 @@ bound_credential_scope :: proc(runner: ^Runner, state, scope: json.Object) -> (b
 	return bound, .None
 }
 
-// The only shape of role evidence that may be stored or printed.
 safe_attestation :: proc(value: json.Value) -> (safe: json.Object, failure: Failure) {
 	object, is_object := value.(json.Object)
 	digest, _ := text_of(object, "expected_role_arn_sha256")
@@ -398,7 +379,6 @@ safe_attestation :: proc(value: json.Value) -> (safe: json.Object, failure: Fail
 	return object, .None
 }
 
-// Writes and returns the public summary of a run.
 receipt :: proc(directory: string, state: json.Object, reason := "") -> (result: json.Object, failure: Failure) {
 	result = make(json.Object)
 	for name in ([]string{"run_id", "scope_sha256", "binary_sha256", "phase"}) {
@@ -430,7 +410,6 @@ receipt :: proc(directory: string, state: json.Object, reason := "") -> (result:
 	return result, .None
 }
 
-// Binds a run to its scratch resources, policy and probe binary. Starts nothing.
 plan :: proc(runner: ^Runner) -> (result: json.Object, failure: Failure) {
 	arguments := runner.arguments
 	resource := read_private(arguments.resource_plan) or_return
@@ -470,12 +449,9 @@ plan :: proc(runner: ^Runner) -> (result: json.Object, failure: Failure) {
 	scope_valid(scope) or_return
 	lock := lock_acquire(arguments.state_dir) or_return
 	defer lock_release(lock)
-	// state.json is written last and only ever replaced, never removed: without it
-	// no run started, and leftovers of an interrupted plan are replaced below.
 	if path_present(state_file(runner, "state.json")) {
 		return nil, .Run_Already_Exists
 	}
-	// Only this private copy, made from the bytes that were hashed, is ever run.
 	digest := probe_install(arguments.binary, arguments.state_dir) or_return
 	atomic(arguments.state_dir, "scope.json", scope) or_return
 	_, scope_bytes := read_private_bytes(state_file(runner, "scope.json")) or_return
@@ -506,9 +482,6 @@ plan :: proc(runner: ^Runner) -> (result: json.Object, failure: Failure) {
 	return receipt(arguments.state_dir, state)
 }
 
-// An instant with an explicit zone: YYYY-MM-DDTHH:MM:SS[.fraction](Z|+HH:MM|-HH:MM).
-// Dropping the fraction can only make an expiry earlier. Keep it in step with the private
-// credential_instant_parse in src/credentials.odin.
 instant_parse :: proc(text: string) -> (instant: time.Time, ok: bool) {
 	number :: proc(text: string) -> (value: int, ok: bool) {
 		for index in 0 ..< len(text) {
@@ -574,8 +547,6 @@ environment_copy :: proc(base: map[string]string, names: []string) -> map[string
 	return result
 }
 
-// The temporary credentials of this process, bounded and printable, with an
-// expiry that outlasts the whole campaign.
 temporary_environment :: proc(
 	runner: ^Runner,
 	base: map[string]string,
@@ -646,7 +617,6 @@ caller_identity :: proc(
 	return identity, .None
 }
 
-// Credentials from the environment, accepted only as a session of the planned role.
 environment_credentials :: proc(
 	runner: ^Runner,
 	executable: string,
@@ -669,9 +639,7 @@ environment_credentials :: proc(
 	if identity == nil || !text_is(identity, "Account", account) {
 		return {}, .Account_Not_Verified
 	}
-	// The role name is compared literally; only the session name is a pattern.
 	name := role[strings.last_index_byte(role, '/') + 1:]
-	// This prefix is commercial on purpose, matching role_valid.
 	assumed := strings.concatenate({"arn:aws:sts::", account, ":assumed-role/", name, "/"})
 	arn, arn_set := text_of(identity, "Arn")
 	if !arn_set || !strings.has_prefix(arn, assumed) || !characters_valid(arn[len(assumed):], 2, 64, is_role_character) {
@@ -709,9 +677,6 @@ executable_find :: proc(runner: ^Runner, name: string) -> string {
 	return ""
 }
 
-// The real path of the AWS CLI, which receives live credentials. A link is resolved first;
-// the file must be absolute, regular, executable, owned by this user or root, and not
-// writable by group or others.
 aws_cli_trusted :: proc(path: string) -> (resolved: string, failure: Failure) {
 	if !os.is_absolute_path(path) {
 		return "", .AWS_CLI_Required
@@ -734,8 +699,6 @@ aws_cli_trusted :: proc(path: string) -> (resolved: string, failure: Failure) {
 	return resolved, .None
 }
 
-// Zeroes the key material in an environment the runner built (never a view of
-// the process environment or a literal).
 environment_wipe :: proc(environment: ^Environment) {
 	for name in SECRET_VARIABLES {
 		if value, found := environment.variables[name]; found {
@@ -744,8 +707,6 @@ environment_wipe :: proc(environment: ^Environment) {
 	}
 }
 
-// Default Credential_Loader: asks the AWS CLI for the credentials and checks the
-// account they belong to before anything native starts.
 credentials :: proc(
 	runner: ^Runner,
 	scope: json.Object,
@@ -872,8 +833,6 @@ member_allowed :: proc(object: json.Object, name: string, allowed: []string) -> 
 	return false
 }
 
-// Default Launch: runs the bound native probe for one action and accepts only a
-// result made of known members and allowlisted values.
 native :: proc(
 	runner: ^Runner,
 	state: json.Object,
@@ -955,7 +914,6 @@ native :: proc(
 	return value, .None
 }
 
-// Records the phase durably. An intent starts without the previous result.
 save :: proc(runner: ^Runner, state: ^json.Object, phase: string, result: json.Object = nil) -> Failure {
 	state["phase"] = phase
 	if result != nil {
@@ -966,8 +924,6 @@ save :: proc(runner: ^Runner, state: ^json.Object, phase: string, result: json.O
 	return atomic(runner.arguments.state_dir, "state.json", state^)
 }
 
-// One native action between a durable intent and its verified phase. stopped is
-// true when the run must end here with the returned receipt.
 action :: proc(
 	runner: ^Runner,
 	state: ^json.Object,
@@ -1026,9 +982,6 @@ phase_permitted :: proc(command, phase: string) -> bool {
 	return false
 }
 
-// run, reconcile, cleanup and send: the commands that may reach AWS. Each one
-// continues only from the phases it is permitted to and never repeats a mutation
-// whose outcome is unknown.
 run :: proc(runner: ^Runner) -> (result: json.Object, failure: Failure) {
 	arguments := runner.arguments
 	if !arguments.live {
@@ -1126,7 +1079,6 @@ run :: proc(runner: ^Runner) -> (result: json.Object, failure: Failure) {
 	return receipt(arguments.state_dir, state)
 }
 
-// status: the receipt of the current state, without starting anything.
 status :: proc(runner: ^Runner) -> (result: json.Object, failure: Failure) {
 	lock := lock_acquire(runner.arguments.state_dir) or_return
 	defer lock_release(lock)

@@ -6,31 +6,23 @@ import "core:mem"
 import "core:strings"
 import "shared:async"
 
-// The SHA-256 of an empty payload, as SigV4 writes it.
 @(private)
 EMPTY_PAYLOAD_SHA256 :: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
 
-// One header that is signed, with a lower-case name and its value as sent.
 @(private)
 Sigv4_Header :: struct {
 	name, value: string,
 }
 
-// What SigV4 signs. headers must be sorted by name; path and query are already
-// URI-encoded the way they are sent. payload_hash is the hex SHA-256 of the
-// payload, or "UNSIGNED-PAYLOAD".
 @(private)
 Sigv4_Input :: struct {
 	service, region, path, query: string,
 	method:                       async.HTTP_Method,
 	headers:                      []Sigv4_Header,
 	payload_hash:                 string,
-	stamp:                        string, // YYYYMMDDTHHMMSSZ
+	stamp:                        string,
 }
 
-// Writes the 64-character lower-case hex signature, streaming the canonical request into
-// SHA-256 without building it. The secret and derived keys stay on the stack and are erased
-// before returning. A stamp shorter than its date leaves signature zeroed.
 @(private)
 sigv4_sign :: proc(secret: string, input: Sigv4_Input, signature: ^[64]u8) {
 	signature^ = {}
@@ -41,7 +33,6 @@ sigv4_sign :: proc(secret: string, input: Sigv4_Input, signature: ^[64]u8) {
 		assert(input.headers[i - 1].name < input.headers[i].name, "SigV4 headers must be sorted by name")
 	}
 
-	// .Unknown has no text, so it would sign a request nobody can send.
 	assert(input.method != .Unknown)
 	hasher: hash.Context
 	hash.init(&hasher, .SHA256)
@@ -66,8 +57,6 @@ sigv4_sign :: proc(secret: string, input: Sigv4_Input, signature: ^[64]u8) {
 	sigv4_hex(tag[:], signature[:])
 }
 
-// Writes the credential scope, YYYYMMDD/region/service/aws4_request, into builder.
-// A stamp shorter than 8 has no date; return without slicing it.
 @(private)
 sigv4_scope_write :: proc(builder: ^strings.Builder, stamp, region, service: string) {
 	if len(stamp) < 8 {
@@ -81,15 +70,11 @@ sigv4_scope_write :: proc(builder: ^strings.Builder, stamp, region, service: str
 	strings.write_string(builder, "/aws4_request")
 }
 
-// The bytes the credential scope takes; see sigv4_scope_write.
 @(private)
 sigv4_scope_size :: proc(region, service: string) -> int {
 	return 8 + 1 + len(region) + 1 + len(service) + len("/aws4_request")
 }
 
-// Writes "AWS4-HMAC-SHA256 Credential=<access key>/<scope>,
-// SignedHeaders=<signed>, Signature=<signature>" into builder. The caller
-// supplies the name Authorization.
 @(private)
 sigv4_authorization_write :: proc(
 	builder: ^strings.Builder,
@@ -106,7 +91,6 @@ sigv4_authorization_write :: proc(
 	strings.write_bytes(builder, signature[:])
 }
 
-// The bytes sigv4_authorization_write takes.
 @(private)
 sigv4_authorization_size :: proc(access_key, region, service, signed: string) -> int {
 	size := len("AWS4-HMAC-SHA256 Credential=") + len(access_key) + 1
@@ -114,7 +98,6 @@ sigv4_authorization_size :: proc(access_key, region, service, signed: string) ->
 	return size + len(", Signature=") + 64
 }
 
-// Writes the lower-case hex of bytes into out, which holds twice as many bytes.
 @(private)
 sigv4_hex :: proc(bytes: []u8, out: []u8) {
 	digits := "0123456789abcdef"
@@ -131,10 +114,6 @@ sigv4_update :: proc(hasher: ^hash.Context, parts: ..string) {
 	}
 }
 
-// The shared tail of every signer: derives the signing key from secret and HMACs the string
-// to sign ("AWS4-HMAC-SHA256\n" stamp "\n" scope "\n" hex of canonical_digest) into tag.
-// scope comes in pieces signed in order. The secret and derived keys stay on the stack and
-// are erased before returning.
 @(private)
 sigv4_signature_from_digest :: proc(
 	secret, region, service, stamp: string,
@@ -142,8 +121,6 @@ sigv4_signature_from_digest :: proc(
 	canonical_digest: ^[32]u8,
 	tag: ^[32]u8,
 ) {
-	// "AWS4" + secret is the first HMAC key. HMAC replaces a key longer than one
-	// SHA-256 block with its digest, so a long secret is hashed here, not copied.
 	seed: [64]byte
 	key, next: [32]byte
 	mac: hmac.Context

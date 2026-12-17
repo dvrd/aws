@@ -6,8 +6,6 @@ import "core:strings"
 import "core:testing"
 import "core:time"
 
-// Unit tests of cmd/tasks/common.odin: options, files and child processes.
-
 @(test)
 option_values_are_bounded :: proc(t: ^testing.T) {
 	arguments := []string{"--only", "imds", "--report"}
@@ -87,7 +85,6 @@ children_report_their_exit_and_are_stopped_at_the_deadline :: proc(t: ^testing.T
 	testing.expect_value(t, run({"/bin/sh", "-c", "exit 3"}), 3)
 	testing.expect_value(t, run({"/bin/sh", "-c", "exit 0"}), 0)
 	started := time.tick_now()
-	// The sleeper's own child would keep a pipe open; the whole session is stopped.
 	testing.expect_value(t, run({"/bin/sh", "-c", "sleep 30 & sleep 30"}, timeout = 200 * time.Millisecond), 124)
 	testing.expect(t, time.tick_since(started) < 10 * time.Second)
 	printed, code := output({"/bin/sh", "-c", "printf 'out'; printf 'err' >&2"})

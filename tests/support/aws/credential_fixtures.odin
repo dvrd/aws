@@ -18,15 +18,11 @@ CREDENTIAL_TEST_KEYS :: [?]string {
 	"HOME",
 }
 
-// Test support shared by every suite compiled into package aws: a synthetic
-// environment, an injected clock and a fake metadata service.
 Credential_Env_Slot :: struct {
 	key, value: string,
 	found:      bool,
 }
 
-// Environment is process-wide. Hold this across every synthetic test and its
-// workers until pop has restored all keys, so parallel tests cannot mix sources.
 @(private)
 credential_test_env_mutex: sync.Mutex
 

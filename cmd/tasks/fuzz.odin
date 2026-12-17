@@ -4,7 +4,6 @@ import "core:fmt"
 import "core:strconv"
 import "core:time"
 
-// Parses task fuzz arguments. A missing seed is chosen by the caller from the clock.
 fuzz_parse :: proc(arguments: []string) -> (seed: u64, seed_set: bool, rounds: int, rounds_set: bool, ok: bool) {
 	index := 0
 	for index < len(arguments) {
@@ -52,8 +51,6 @@ fuzz_reproduce :: proc(seed: u64) -> string {
 	return fmt.aprintf("reproduce: task fuzz -- --seed %d", seed)
 }
 
-// Runs the fuzz suite. With no --seed, the seed comes from the clock and is
-// printed before the suite. A failure prints the command that replays it.
 fuzz_command :: proc(arguments: []string) -> int {
 	seed, seed_set, rounds, rounds_set, parsed := fuzz_parse(arguments)
 	if !parsed {

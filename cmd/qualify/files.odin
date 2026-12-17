@@ -26,7 +26,6 @@ permission_bits :: proc(mode: posix.mode_t) -> int {
 	return int(transmute(posix._mode_t)mode) & 0o7777
 }
 
-// A regular file of this user, mode 0600, with one name.
 private_file :: proc(descriptor: posix.FD) -> (info: posix.stat_t, failure: Failure) {
 	if posix.fstat(descriptor, &info) != .OK {
 		return info, .System
@@ -57,8 +56,6 @@ read_all :: proc(descriptor: posix.FD, limit: int) -> (data: []u8, failure: Fail
 	return buffer[:used], .None
 }
 
-// Reads one private metadata document without following a link, and returns the
-// bytes it parsed so callers can hash exactly what they read.
 read_private_bytes :: proc(path: string) -> (object: json.Object, data: []u8, failure: Failure) {
 	descriptor := posix.open(strings.clone_to_cstring(path), {.NOFOLLOW, .NONBLOCK})
 	if descriptor < 0 {
@@ -77,7 +74,6 @@ read_private_bytes :: proc(path: string) -> (object: json.Object, data: []u8, fa
 	return object, data, .None
 }
 
-// Reads one private metadata document without following a link.
 read_private :: proc(path: string) -> (object: json.Object, failure: Failure) {
 	object, _ = read_private_bytes(path) or_return
 	return object, .None
@@ -96,7 +92,6 @@ write_all :: proc(descriptor: posix.FD, data: []u8) -> bool {
 	return true
 }
 
-// Replaces directory/name with value in one rename, synced before and after.
 atomic :: proc(directory, name: string, value: json.Value) -> Failure {
 	data := encode(value)
 	if len(data) > MAX_BYTES {
@@ -128,8 +123,6 @@ atomic :: proc(directory, name: string, value: json.Value) -> Failure {
 	return .None
 }
 
-// Exclusive ownership of a state directory for one command. The directory must be
-// absolute, private to this user and mode 0700; it is created when missing.
 State_Lock :: struct {
 	descriptor: posix.FD,
 }
@@ -163,8 +156,6 @@ lock_acquire :: proc(path: string) -> (lock: State_Lock, failure: Failure) {
 	return {descriptor}, .None
 }
 
-// Unlocks explicitly: a child forked while the lock was held shares the open file
-// until it executes, and closing this descriptor alone would leave the lock held.
 lock_release :: proc(lock: State_Lock) {
 	file_lock(lock.descriptor, LOCK_RELEASE)
 	posix.close(lock.descriptor)
@@ -178,9 +169,6 @@ sha256_hex :: proc(data: []u8) -> string {
 
 PROBE_NAME :: "probe"
 
-// Opens the native probe without following a link and checks the open file: an
-// absolute, regular, executable file owned by this user that group and others
-// cannot write. binary_hash and probe_install share it so the checks cannot drift.
 probe_open :: proc(path: string) -> (descriptor: posix.FD, failure: Failure) {
 	if !os.is_absolute_path(path) {
 		return -1, .Absolute_Binary_Required
@@ -205,7 +193,6 @@ probe_open :: proc(path: string) -> (descriptor: posix.FD, failure: Failure) {
 	return descriptor, .None
 }
 
-// Digest of everything read from source, also written to copy unless copy is -1.
 probe_digest :: proc(source: posix.FD, copy: posix.FD = -1) -> (digest: string, failure: Failure) {
 	hasher: hash.Context
 	hash.init(&hasher, .SHA256)
@@ -234,16 +221,12 @@ probe_digest :: proc(source: posix.FD, copy: posix.FD = -1) -> (digest: string, 
 	return string(hex.encode(sum[:])), .None
 }
 
-// Digest of the native probe, after probe_open's checks.
 binary_hash :: proc(path: string) -> (digest: string, failure: Failure) {
 	descriptor := probe_open(path) or_return
 	defer posix.close(descriptor)
 	return probe_digest(descriptor)
 }
 
-// Copies the probe at source into directory/PROBE_NAME (mode 0700, never
-// following or replacing a link) and returns the digest of the bytes written,
-// which are the bytes read from the descriptor the probe checks were made on.
 probe_install :: proc(source, directory: string) -> (digest: string, failure: Failure) {
 	descriptor := probe_open(source) or_return
 	defer posix.close(descriptor)

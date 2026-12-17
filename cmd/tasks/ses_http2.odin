@@ -5,8 +5,6 @@ import "core:os"
 
 SES_HTTP2_PROGRAM :: "tests/e2e/ses_http2"
 
-// Builds the SES HTTP/2 program (tests/e2e/ses_http2) and runs its cases: ses_send
-// with the default executor against an owned TLS server that speaks HTTP/2 only.
 ses_http2_command :: proc(arguments: []string) -> int {
 	if len(arguments) > 0 {
 		return fail("unknown option: %s", arguments[0])

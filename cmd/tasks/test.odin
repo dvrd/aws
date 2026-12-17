@@ -9,27 +9,20 @@ import "core:time"
 
 SUITE_TIMEOUT :: 300 * time.Second
 
-// Memory tracking is on in every test; with this a leak or a bad free fails the
-// test instead of only printing a warning.
 SUITE_MEMORY_FLAG :: "-define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true"
-// Each test's state changes are logged for the report (report.odin), and Odin's own
-// animated view stays off: the reporter draws one for every kind of step.
 SUITE_REPORT_FLAGS :: [?]string{"-define:ODIN_TEST_LOG_STATE_CHANGES=true", "-define:ODIN_TEST_FANCY=false"}
 
-// The packages whose source files each need a unit test file of the same name:
-// the library in src/, and every program in cmd/<name>/. Their unit tests are in
-// tests/unit/ and tests/unit/<name>/, one <file>_test.odin for each <file>.odin.
 Home :: struct {
-	name:      string, // "aws" for the library, the program's name otherwise
-	source:    string, // src or cmd/<name>
-	unit:      string, // tests/unit or tests/unit/<name>
-	package_:  string, // the package its files declare
+	name:      string,
+	source:    string,
+	unit:      string,
+	package_:  string,
 }
 
 Suite :: struct {
-	relative: string, // directory under the root: tests/unit, tests/fuzz, ...
-	owner:    string, // the same path without "tests/"
-	home:     int, // index of the package the suite is compiled into, -1 for none
+	relative: string,
+	owner:    string,
+	home:     int,
 }
 
 homes_find :: proc(root: string) -> []Home {
@@ -59,7 +52,6 @@ homes_find :: proc(root: string) -> []Home {
 	return homes[:]
 }
 
-// The package clause of the first .odin file in a directory, "" without one.
 package_of :: proc(directory: string) -> string {
 	files, _ := os.read_all_directory_by_path(directory, context.allocator)
 	slice.sort_by(files, proc(a, b: os.File_Info) -> bool {return a.name < b.name})
@@ -89,8 +81,6 @@ odin_files :: proc(directory: string) -> []string {
 	return names[:]
 }
 
-// Every source file has a unit test file of the same name, and every unit test
-// file has its source file. Returns the problems found.
 layout_problems :: proc(root: string, homes: []Home) -> []string {
 	problems := make([dynamic]string)
 	for home in homes {
@@ -126,9 +116,6 @@ layout_command :: proc(arguments: []string) -> int {
 	return 1 if len(problems) > 0 else 0
 }
 
-// Runs every directory under tests/ holding a *_test.odin file, against a staged copy of
-// the checkout. A suite declaring the package of src/ or cmd/<name>/ is compiled with a copy
-// of that package and tests/support/<name>/, so it sees private names; others stand alone.
 test_command :: proc(arguments: []string) -> int {
 	selected := "all"
 	dependencies := shared_source()
@@ -176,8 +163,6 @@ test_command :: proc(arguments: []string) -> int {
 	}
 	defer os.remove_all(work)
 
-	// The repository keeps its geometry (src/ beside tests/), so paths relative to
-	// the root resolve as they do in the checkout.
 	repository := fmt.aprintf("%s/repository", work)
 	if !repository_stage(root, repository) {
 		return fail("cannot stage the checkout")
@@ -235,8 +220,6 @@ test_command :: proc(arguments: []string) -> int {
 	return 0
 }
 
-// The flags every suite gets after the user's: the memory check, unless the user
-// set it, and an output path, unless the user gave one.
 suite_flags :: proc(user: []string, shared, output: string) -> []string {
 	flags := make([dynamic]string)
 	has_output, has_memory_flag := false, false
@@ -267,7 +250,6 @@ suite_flags :: proc(user: []string, shared, output: string) -> []string {
 	return flags[:]
 }
 
-// The tests a suite declares: its @(test) procedures, counted in its *_test.odin files.
 suite_test_count :: proc(directory: string) -> int {
 	count := 0
 	for name in odin_files(directory) {
@@ -283,7 +265,6 @@ suite_test_count :: proc(directory: string) -> int {
 	return count
 }
 
-// The package of home, its support files and the suite's files, in one directory.
 suite_stage :: proc(repository, target: string, home: Home, suite: Suite) -> (directory: string, ok: bool) {
 	directory_ensure(target) or_return
 	origins := make(map[string]string)
@@ -303,8 +284,6 @@ suite_stage :: proc(repository, target: string, home: Home, suite: Suite) -> (di
 	return target, true
 }
 
-// The package a suite is compiled into: the library for its package, a program
-// for a directory named after it that declares its package, none otherwise.
 suite_home :: proc(root, relative: string, homes: []Home) -> int {
 	suite_package := package_of(fmt.aprintf("%s/%s", root, relative))
 	for home, index in homes {
@@ -335,7 +314,6 @@ suites_find :: proc(root, selected: string, homes: []Home) -> []Suite {
 	for directory in directories {
 		relative := strings.trim_prefix(directory, fmt.aprintf("%s/", root))
 		owner := strings.trim_prefix(relative, "tests/")
-		// --package names a directory under tests/ and selects it with everything below.
 		if selected != "all" && owner != selected && !strings.has_prefix(owner, fmt.aprintf("%s/", selected)) {
 			continue
 		}
@@ -345,7 +323,6 @@ suites_find :: proc(root, selected: string, homes: []Home) -> []Suite {
 	return suites[:]
 }
 
-// Suites run section by section, cheapest failures first, and by path within one.
 SUITE_SECTIONS :: [?]string{"unit", "integration", "conformance", "fuzz", "stress", "qualification"}
 
 suite_before :: proc(a, b: Suite) -> bool {
@@ -364,13 +341,9 @@ suite_rank :: proc(relative: string) -> int {
 	return len(sections)
 }
 
-// Tracked and untracked unignored files of a Git checkout, or every non-hidden
-// file when this is not one.
 repository_stage :: proc(root, repository: string) -> bool {
 	listing, code := output({"git", "-C", root, "ls-files", "--cached", "--others", "--exclude-standard", "-z"})
 	if code != 0 {
-		// Not a Git checkout, such as the export the pre-push hook tests: copy
-		// everything but .git, since .krs/packages.json is hidden.
 		return copy_tree(root, repository, hidden = true)
 	}
 	for relative in strings.split(listing, "\x00") {
@@ -390,9 +363,6 @@ repository_stage :: proc(root, repository: string) -> bool {
 	return true
 }
 
-// "file: import" for each relative import that leaves its tree: src/ for the
-// library, the repository for the tests. Other libraries are reached through
-// shared:<name>.
 imports_escaping :: proc(repository: string) -> []string {
 	escapes := make([dynamic]string)
 	for tree in ([]struct {
@@ -420,7 +390,6 @@ imports_escaping :: proc(repository: string) -> []string {
 	return escapes[:]
 }
 
-// The path of `import [name] "./x"` or `"../x"`.
 import_relative :: proc(line: string) -> (path: string, found: bool) {
 	text := strings.trim_space(line)
 	if !strings.has_prefix(text, "import ") {

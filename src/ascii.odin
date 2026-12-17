@@ -2,8 +2,6 @@ package aws
 
 import "core:unicode"
 
-// Accept bytes and string-loop runes without narrowing non-ASCII code points
-// into bytes.
 @(private)
 is_alpha :: proc(c: $T) -> bool where T == u8 || T == rune {
 	r := cast(rune)c
@@ -28,8 +26,6 @@ is_alphanumeric :: proc(c: $T) -> bool where T == u8 || T == rune {
 	return is_alpha(c) || is_digit(c)
 }
 
-// Every byte is visible ASCII, 0x21 to 0x7e. For text sent unquoted in URLs and
-// header values, where one side may trim a space that the other keeps.
 @(private)
 text_visible :: proc(text: string) -> bool {
 	for index in 0 ..< len(text) {
@@ -40,8 +36,6 @@ text_visible :: proc(text: string) -> bool {
 	return true
 }
 
-// No control character (below 0x20, or 0x7f). Spaces and non-ASCII bytes are
-// allowed: for text such as object keys that is encoded before it is sent.
 @(private)
 text_without_controls :: proc(text: string) -> bool {
 	for index in 0 ..< len(text) {

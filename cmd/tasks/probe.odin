@@ -5,8 +5,6 @@ import "core:os"
 
 QUALIFICATION_PROBE :: "tests/qualification/probe"
 
-// Builds the live qualification probe against the staged collection into
-// build/probe, the binary "task qualify -- plan --binary" takes.
 probe_command :: proc(arguments: []string) -> int {
 	for argument in arguments {
 		return fail("unknown option: %s", argument)

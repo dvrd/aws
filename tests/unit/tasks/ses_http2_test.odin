@@ -8,7 +8,6 @@ import "core:testing"
 the_ses_http2_program_is_where_the_task_builds_it :: proc(t: ^testing.T) {
 	context.allocator = context.temp_allocator
 	testing.expect(t, os.is_file(fmt.aprintf("%s/main.odin", SES_HTTP2_PROGRAM)))
-	// It serves the native-errors fixture certificate.
 	for certificate in ([]string{"localhost.pem", "rsa2048.pem"}) {
 		testing.expectf(t, os.is_file(fmt.aprintf("tests/e2e/native_errors/tls/%s", certificate)), "%s", certificate)
 	}

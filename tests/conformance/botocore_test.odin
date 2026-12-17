@@ -5,9 +5,6 @@ import "core:testing"
 import "core:time"
 import "shared:async"
 
-// Reference signatures from botocore 2.34.40, the signer inside the AWS CLI, made offline for
-// 2013-05-24T00:00:00Z with synthetic credentials. They cover keys that need encoding, both
-// addressing styles, the China partition, a session token and a secret over one HMAC block.
 Reference_Request :: struct {
 	method: async.HTTP_Method,
 	key, bucket, region: string,

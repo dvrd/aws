@@ -6,12 +6,10 @@ import "core:strings"
 
 MAX_BYTES :: 16384
 
-// Every way the runner refuses to continue. The command line reports all of them
-// as one fixed guard failure; the names exist for tests and for reading the code.
 Failure :: enum {
 	None,
-	System, // a file, process or allocation call failed
-	Invalid_Document, // a required member is missing or has the wrong type
+	System,
+	Invalid_Document,
 	Duplicate_JSON,
 	Invalid_JSON,
 	Private_File_Required,
@@ -53,7 +51,6 @@ Failure :: enum {
 	Plan_Input_Required,
 }
 
-// Strict JSON: one value, no duplicate member names, no NaN or Infinity.
 decode :: proc(data: []u8) -> (value: json.Value, failure: Failure) {
 	if !members_unique(string(data)) {
 		return nil, .Duplicate_JSON
@@ -75,11 +72,8 @@ decode_object :: proc(data: []u8) -> (object: json.Object, failure: Failure) {
 	return result, .None
 }
 
-// False when an object repeats a member name. Names are compared as written, so a
-// name that uses an escape is refused instead of being decoded for the comparison.
 members_unique :: proc(text: string) -> bool {
 	tokens := json.make_tokenizer(text, .JSON, true)
-	// One entry per open object or array; arrays have no member names.
 	Scope :: struct {
 		names:  map[string]bool,
 		object: bool,
@@ -89,7 +83,6 @@ members_unique :: proc(text: string) -> bool {
 	for {
 		token, error := json.get_token(&tokens)
 		if token.kind == .EOF || error != .None {
-			// Malformed text is reported by the parser.
 			return true
 		}
 		#partial switch token.kind {
@@ -116,7 +109,6 @@ members_unique :: proc(text: string) -> bool {
 	}
 }
 
-// Compact JSON with sorted member names, so a document always has the same bytes.
 encode :: proc(value: json.Value) -> []u8 {
 	builder := strings.builder_make()
 	encode_value(&builder, value)
@@ -221,7 +213,6 @@ integer_is :: proc(object: json.Object, name: string, expected: i64) -> bool {
 	return found && value == expected
 }
 
-// True when object has exactly these member names.
 members_are :: proc(object: json.Object, names: []string) -> bool {
 	if len(object) != len(names) {
 		return false

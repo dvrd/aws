@@ -3,9 +3,6 @@ package main
 import "core:strings"
 import "core:testing"
 
-// Unit tests of cmd/tasks/tidy.odin. Each check accepts a clean sample and
-// rejects a planted one. The procedure ratchet fails in both directions.
-
 @(test)
 tidy_lines_accept_120_columns_and_reject_121 :: proc(t: ^testing.T) {
 	clean := strings.repeat("a", LINE_COLUMNS_MAX)

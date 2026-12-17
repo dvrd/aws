@@ -7,7 +7,6 @@ import "core:strings"
 
 FILE_BYTES_MAX :: 64 << 20
 
-// Longest path read_limited accepts.
 READ_PATH_BYTES :: 4096
 Read_Error_Kind :: enum {
 	None,
@@ -17,15 +16,13 @@ Read_Error_Kind :: enum {
 	Limit_Exceeded,
 	Size_Changed,
 	Allocation_Failed,
-	Not_Regular, // the path exists but is not a regular file (a directory, /dev/null)
+	Not_Regular,
 }
 Read_Error :: struct {
 	kind: Read_Error_Kind,
 	io:   os.Error,
 }
 
-// Return an owned snapshot of a regular configuration/data file. Check the
-// size before allocation and read one extra byte to detect concurrent growth.
 read_limited :: proc(
 	path: string,
 	size_max: int,
@@ -44,7 +41,6 @@ read_limited :: proc(
 	if open_error != nil {
 		return nil, {kind = .Open_Failed, io = open_error}
 	}
-	// This handle is read-only; close cannot change the returned snapshot.
 	defer os.close(file)
 
 	info, stat_error := os.fstat(file, context.allocator)

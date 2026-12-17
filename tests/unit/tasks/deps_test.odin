@@ -24,7 +24,6 @@ dep_test_tree :: proc(t: ^testing.T, files: []Dep_Test_File) -> string {
 	return root
 }
 
-// The caller supplies the expected install paths in digest order.
 dep_test_digest :: proc(files: []Dep_Test_File) -> string {
 	ctx: hash.Context
 	hash.init(&ctx, .SHA256)
@@ -140,7 +139,6 @@ the_collection_directory_follows_the_lock :: proc(t: ^testing.T) {
 	testing.expect_value(t, one, pins_key(transmute([]u8)string("a")))
 }
 
-// A repository with one commit, the lock that pins it, and the cache directory.
 dep_test_pinned :: proc(t: ^testing.T, hash_override := "") -> (root: string, cache: string) {
 	root = dep_test_tree(t, {
 		{"upstream/src/a.odin", "package x\n"},
@@ -195,7 +193,6 @@ the_pinned_collection_is_fetched_once_and_then_reused :: proc(t: ^testing.T) {
 		}, path)),
 		0,
 	)
-	// Without the upstream, only the cache can answer.
 	testing.expect(t, os.remove_all(fmt.aprintf("%s/upstream", root)) == nil)
 	again, reused := pinned_collection(project, cache)
 	testing.expect(t, reused)

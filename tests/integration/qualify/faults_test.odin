@@ -5,7 +5,6 @@ import "core:strings"
 import "core:testing"
 import "core:time"
 
-// Offline campaign failures; no AWS CLI, provider requests or real credentials.
 @(test)
 credential_rejection_stops_before_any_native_action :: proc(t: ^testing.T) {
 	test: Test

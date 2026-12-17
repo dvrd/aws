@@ -5,10 +5,6 @@ import "core:fmt"
 import "core:strings"
 import "core:testing"
 
-// Safe per-read receipts using owned fake native children, never a provider.
-
-// A probe that prints one result for the read action and another for the rest,
-// exiting 0 or 2 the way the native probe does.
 observation_fixture :: proc(test: ^Test, read: json.Object, put: json.Object = nil, write := true) {
 	later := put if put != nil else read
 	script := fmt.aprintf(

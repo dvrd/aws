@@ -7,18 +7,10 @@ import "core:time"
 import "shared:async"
 import "shared:surf"
 
-// Optional per-operation seam for isolated providers and offline tests. Defaults
-// use Surf; implementations must preserve its bounded response/trust contract.
 HTTP_Execute :: proc(request: HTTP_Request) -> ([]u8, HTTP_Result)
 
-// A request header. An empty value is sent.
 HTTP_Header :: async.HTTP_Header
 
-// One buffered request: async's shared request, and how to send it. Any method but
-// GET, HEAD, PUT, POST, PATCH, DELETE and OPTIONS is refused, and so are trailers. Optional
-// upload_file streams upload_size bytes instead of body.
-// response_bytes_max of 0 means HTTP_RESPONSE_LIMIT. A zero response_allocator
-// copies the body into context.temp_allocator; a set allocator owns it.
 HTTP_Request :: struct {
 	using http:          async.HTTP_Request,
 	ca_file:             string,
@@ -30,8 +22,6 @@ HTTP_Request :: struct {
 	response_allocator:  mem.Allocator,
 }
 
-// A complete HTTP response can be non-2xx without a transport failure. status is
-// .None when no answer arrived.
 HTTP_Result :: struct {
 	status:       async.HTTP_Status,
 	ok:           bool,
@@ -39,21 +29,15 @@ HTTP_Result :: struct {
 	error:        surf.HTTP_Error,
 }
 
-// The largest response body http_execute_default returns.
 HTTP_RESPONSE_LIMIT :: 64 * 1024
-// The longest timeout an HTTP_Request may ask for.
 @(private)
 HTTP_TIMEOUT_MAX_MS :: 120000
 
-// Default HTTP_Execute, over surf.execute. No redirects or proxies. The response
-// body is at most response_bytes_max bytes, or HTTP_RESPONSE_LIMIT when that is 0.
-// A set response_allocator owns the body; otherwise it is copied into context.temp_allocator.
 http_execute_default :: proc(request: HTTP_Request) -> ([]u8, HTTP_Result) {
 	if failure := http_request_validate(request); failure.cause != nil {
 		return nil, {error = failure}
 	}
 	target := request.url
-	// A fragment never goes on the wire.
 	if hash := strings.index_byte(target, '#'); hash >= 0 {
 		target = target[:hash]
 	}
@@ -64,14 +48,12 @@ http_execute_default :: proc(request: HTTP_Request) -> ([]u8, HTTP_Result) {
 	if failure := http_headers_validate(request.headers); failure.cause != nil {
 		return nil, {error = failure}
 	}
-	// Only PUT and POST carry the body, and an upload file replaces it.
 	call := request.http
 	call.url = target
 	if request.upload_file != nil || (call.method != .PUT && call.method != .POST) {
 		call.body = nil
 	}
 	config := http_execute_config(request, parsed.secure)
-	// Kept until this procedure returns.
 	roots: ^async.Cert_Pool
 	defer if roots != nil {
 		async.cert_pool_destroy(roots)
@@ -137,8 +119,6 @@ http_execute_default :: proc(request: HTTP_Request) -> ([]u8, HTTP_Result) {
 	return data, result
 }
 
-// The Surf config for one request. Nil roots trust the platform's roots; a ca_file
-// replaces them after this returns. max_redirects stays 0 and HTTP/3 stays off.
 @(private)
 http_execute_config :: proc(request: HTTP_Request, secure: bool) -> surf.Config {
 	timeout := time.Duration(request.timeout_ms) * time.Millisecond
@@ -154,11 +134,6 @@ http_execute_config :: proc(request: HTTP_Request, secure: bool) -> surf.Config 
 	}
 }
 
-// Gives the caller a body to free with delete(body, allocator). A taken body is
-// returned as is when its storage is that slice and this allocator owns it. Spare
-// capacity, another owner, or a view Surf will not take is copied, and a taken
-// chunk that is not returned is released. response must still be destroyed; ok is
-// false when the copy fails.
 @(private)
 s3_get_body_take :: proc(response: ^surf.Response, allocator: mem.Allocator) -> (body: []u8, ok: bool) {
 	if len(response.body) > 0 {
@@ -193,8 +168,6 @@ s3_get_body_take :: proc(response: ^surf.Response, allocator: mem.Allocator) -> 
 	return copied, true
 }
 
-// The checks made before anything else: URL and scheme, method token, timeout,
-// upload size and response bound, and header names and values free of CR, LF and NUL.
 @(private)
 http_request_validate :: proc(request: HTTP_Request) -> surf.HTTP_Error {
 	parsed, parse_error := async.http_url_parse(request.url)
@@ -204,7 +177,6 @@ http_request_validate :: proc(request: HTTP_Request) -> surf.HTTP_Error {
 	if !request.allow_http && !parsed.secure {
 		return http_refused(.Insecure_URL)
 	}
-	// AWS answers no other method.
 	#partial switch request.method {
 	case .GET, .HEAD, .PUT, .POST, .PATCH, .DELETE, .OPTIONS:
 	case:
@@ -227,7 +199,6 @@ http_request_validate :: proc(request: HTTP_Request) -> surf.HTTP_Error {
 	return {}
 }
 
-// The name and value checks, made before anything is dialed.
 @(private)
 http_headers_validate :: proc(headers: []HTTP_Header) -> surf.HTTP_Error {
 	for header in headers {
@@ -243,7 +214,6 @@ http_refused :: proc(cause: async.HTTP_Error) -> surf.HTTP_Error {
 	return surf.http_failure(cause, .Configuration, .Not_Sent)
 }
 
-// http_url_parse reports why the URL is refused, or an allocator error.
 @(private)
 http_url_refused :: proc(error: async.HTTP_Parse_Error) -> surf.HTTP_Error {
 	#partial switch cause in error {
@@ -260,7 +230,6 @@ http_allocation_error :: proc(error: mem.Allocator_Error) -> surf.HTTP_Error {
 	return surf.http_failure(error, .Configuration, .Not_Sent)
 }
 
-// The response arrived, and the copy of its body found no memory.
 @(private)
 http_body_allocation_error :: proc(error: mem.Allocator_Error, status: async.HTTP_Status) -> surf.HTTP_Error {
 	failure := surf.http_failure(error, .Read, .Response_Received)

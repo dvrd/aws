@@ -8,8 +8,6 @@ import "core:sync"
 import "core:testing"
 import "core:thread"
 import "core:time"
-// Unit tests of src/credentials.odin: resolution, the cache and its leases,
-// profile files, metadata rules and expiry.
 @(test)
 profile_reading_preserves_sections_and_bounds :: proc(t: ^testing.T) {
 	directory, error := os.make_directory_temp("", "aws-profile-*", context.allocator)
@@ -231,7 +229,6 @@ credential_probe_allocate :: proc(
 		}
 	}
 	if mode == .Free && old_memory != nil && old_size > 0 {
-		// The scratch buffer is freed when the cache is destroyed. The counter tracks snapshot frees.
 		if old_size != CREDENTIAL_SCRATCH_BYTES {
 			probe.frees += 1
 		}
@@ -282,7 +279,6 @@ credential_expiry_uses_injected_clock_and_keeps_one_snapshot :: proc(t: ^testing
 	testing.expect(t, os.unset_env("AWS_EC2_METADATA_DISABLED"))
 	expires := credential_test_instant("2024-01-01T00:00:00Z")
 	clock := Credential_Test_Clock {
-		// One nanosecond before the cache stops handing these credentials out.
 		now = time.time_add(expires, -CREDENTIAL_EXPIRY_SKEW - 1),
 	}
 
@@ -335,7 +331,6 @@ credential_failed_refresh_does_not_publish_or_return_secrets :: proc(t: ^testing
 	testing.expect(t, os.set_env("AWS_CONTAINER_CREDENTIALS_RELATIVE_URI", "/v2/credentials/fixture") == nil)
 	expires := credential_test_instant("2024-01-01T00:00:00Z")
 	clock := Credential_Test_Clock {
-		// One nanosecond before the cache stops handing these credentials out.
 		now = time.time_add(expires, -CREDENTIAL_EXPIRY_SKEW - 1),
 	}
 
@@ -841,7 +836,6 @@ credential_refresh_replaces_ahead_of_expiry_and_cached_leases_never_fetch :: pro
 	testing.expect_value(t, credential_test_cache(&cache, &clock).kind, .None)
 	defer credential_cache_destroy(&cache)
 
-	// A cold cache gives a request handler nothing and contacts nobody.
 	_, cold := credential_lease_cached(&cache)
 	testing.expect_value(t, cold.kind, Credential_Error_Kind.Unavailable)
 	testing.expect_value(t, http.calls, 0)
@@ -852,11 +846,9 @@ credential_refresh_replaces_ahead_of_expiry_and_cached_leases_never_fetch :: pro
 	defer credential_lease_release(&cache, &first)
 	testing.expect(t, first_error.kind == .None && first.secret_key == "old-secret")
 
-	// Outside the margin a refresh is a no-op.
 	testing.expect_value(t, credential_refresh(&cache).kind, Credential_Error_Kind.None)
 	testing.expect_value(t, http.calls, 1)
 
-	// Inside the margin, a failing provider leaves the usable credentials in place.
 	clock.now = time.time_add(expires, -time.Minute)
 	http.fail = true
 	testing.expect_value(t, credential_refresh(&cache).kind, Credential_Error_Kind.Unavailable)
@@ -865,7 +857,6 @@ credential_refresh_replaces_ahead_of_expiry_and_cached_leases_never_fetch :: pro
 	testing.expect(t, kept_error.kind == .None && kept.secret_key == "old-secret")
 	credential_lease_release(&cache, &kept)
 
-	// The next attempt publishes new credentials before the old ones expire.
 	http.fail = false
 	testing.expect_value(t, credential_refresh(&cache).kind, Credential_Error_Kind.None)
 	testing.expect_value(t, http.calls, 3)
@@ -875,7 +866,6 @@ credential_refresh_replaces_ahead_of_expiry_and_cached_leases_never_fetch :: pro
 	testing.expect(t, first.secret_key == "old-secret", "a held lease keeps its own triple")
 	testing.expect_value(t, http.calls, 3)
 
-	// Past expiry with no refresh, a cached lease reports it and still does no I/O.
 	clock.now = credential_test_instant("2024-06-01T00:00:00Z")
 	_, expired := credential_lease_cached(&cache)
 	testing.expect_value(t, expired.kind, Credential_Error_Kind.Expired)
@@ -886,7 +876,6 @@ credential_refresh_replaces_ahead_of_expiry_and_cached_leases_never_fetch :: pro
 
 @(test)
 credential_refresh_leaves_the_callers_temp_allocator_alone :: proc(t: ^testing.T) {
-	// Allocated first so it is freed last, after the cache is destroyed.
 	backing := make([]u8, 1 << 20)
 	defer delete(backing)
 	saved := credential_test_env_push()
@@ -928,17 +917,13 @@ credential_refresh_leaves_the_callers_temp_allocator_alone :: proc(t: ^testing.T
 	testing.expect(t, lease_error.kind == .None && lease.secret_key == "new-secret")
 }
 
-// Replies of credential_scratch_holds_the_largest_resolution, which holds the
-// environment lock while they are set.
 credential_test_scratch_role: string
 credential_test_scratch_document: string
 
-// Calls of the token provider in metadata_text_is_printable_before_it_reaches_a_url_or_header.
 credential_test_bad_token_calls: int
 
 @(test)
 credential_scratch_holds_the_largest_resolution :: proc(t: ^testing.T) {
-	// Copies every reply into context.temp_allocator, as http_execute_default does.
 	copying :: proc(request: HTTP_Request) -> ([]u8, HTTP_Result) {
 		reply := ""
 		switch {
@@ -979,7 +964,6 @@ credential_scratch_holds_the_largest_resolution :: proc(t: ^testing.T) {
 	defer credential_test_scratch_role = ""
 	defer credential_test_scratch_document = ""
 
-	// A profile file close to its 64 KiB bound with no [default] section.
 	builder := strings.builder_make(context.allocator)
 	defer strings.builder_destroy(&builder)
 	strings.write_string(&builder, "[other]\naws_access_key_id = other-key\naws_secret_access_key = other-secret\n")
@@ -1030,7 +1014,6 @@ credential_cached_lease_reports_expired_after_a_failed_refresh :: proc(t: ^testi
 	credential_test_http_state = &http
 	defer credential_test_http_state = nil
 
-	// A cache that never resolved reports Unavailable.
 	fresh: Credential_Cache
 	testing.expect_value(t, credential_test_cache(&fresh, &clock).kind, .None)
 	defer credential_cache_destroy(&fresh)
@@ -1042,7 +1025,6 @@ credential_cached_lease_reports_expired_after_a_failed_refresh :: proc(t: ^testi
 	defer credential_cache_destroy(&cache)
 	testing.expect_value(t, credential_refresh(&cache).kind, Credential_Error_Kind.None)
 
-	// Past expiry, the refresh fails and drops the stale credentials.
 	clock.now = expires
 	testing.expect_value(t, credential_refresh(&cache).kind, Credential_Error_Kind.Unavailable)
 	_, expired := credential_lease_cached(&cache)
@@ -1055,7 +1037,6 @@ credential_expiry_instants_need_a_zone_and_may_carry_a_fraction :: proc(t: ^test
 	base, base_ok := credential_instant_parse("2030-01-02T03:04:05Z")
 	testing.expect(t, base_ok)
 	testing.expect_value(t, time.time_to_unix(base), 1893553445)
-	// Keep this list identical to the other expiry-parser test.
 	for text in ([]string {
 			"2030-01-02T03:04:05+00:00",
 			"2030-01-02T03:04:05.1Z",
@@ -1068,7 +1049,6 @@ credential_expiry_instants_need_a_zone_and_may_carry_a_fraction :: proc(t: ^test
 		instant, ok := credential_instant_parse(text)
 		testing.expect(t, ok && instant == base, text)
 	}
-	// Keep this list identical to the other expiry-parser test.
 	for text in ([]string {
 			"",
 			"invalid",
@@ -1229,7 +1209,6 @@ uncached_resolution_applies_the_cache_rules :: proc(t: ^testing.T) {
 	defer credential_test_http_state = nil
 	testing.expect(t, os.set_env("AWS_CONTAINER_CREDENTIALS_RELATIVE_URI", "/v2/credentials/fixture") == nil)
 
-	// Documents that are not a successful answer, or carry no future expiry.
 	for body in ([]string {
 			`{"Code":"Failure","AccessKeyId":"far-key","SecretAccessKey":"far-secret","Token":"far-token","Expiration":"2099-01-01T00:00:00Z"}`,
 			`{"Code":"Success","AccessKeyId":"far-key","SecretAccessKey":"far-secret","Token":"far-token"}`,
@@ -1243,7 +1222,6 @@ uncached_resolution_applies_the_cache_rules :: proc(t: ^testing.T) {
 		testing.expect_value(t, http.calls, 1)
 	}
 
-	// Unsupported mechanisms are refused, not skipped in favour of the metadata service.
 	http = {
 		body = CREDENTIAL_TEST_FAR,
 	}
@@ -1270,7 +1248,6 @@ uncached_resolution_applies_the_cache_rules :: proc(t: ^testing.T) {
 	testing.expect_value(t, http.calls, 0)
 	testing.expect(t, os.set_env("AWS_SHARED_CREDENTIALS_FILE", fmt.tprintf("%s/absent", directory)) == nil)
 
-	// Environment credentials obey their exported expiry and the length bounds.
 	testing.expect(t, os.set_env("AWS_ACCESS_KEY_ID", "env-key") == nil)
 	testing.expect(t, os.set_env("AWS_SECRET_ACCESS_KEY", "env-secret") == nil)
 	testing.expect(t, os.set_env("AWS_CREDENTIAL_EXPIRATION", "2020-01-01T00:00:00Z") == nil)
@@ -1287,7 +1264,6 @@ uncached_resolution_applies_the_cache_rules :: proc(t: ^testing.T) {
 	testing.expect(t, os.unset_env("AWS_ACCESS_KEY_ID"))
 	testing.expect(t, os.unset_env("AWS_SECRET_ACCESS_KEY"))
 
-	// The caller's copies outlive the snapshot the call erased.
 	credentials, ok := aws_credentials_with_http(credential_test_http)
 	testing.expect(t, ok)
 	testing.expect_value(t, http.calls, 1)
@@ -1324,7 +1300,7 @@ environment_credentials_honour_their_exported_expiry :: proc(t: ^testing.T) {
 		{"not-a-time", .Incomplete},
 		{"2024-01-01T01:00:00", .Incomplete},
 		{"2023-12-31T23:59:59Z", .Expired},
-		{"2024-01-01T00:00:10Z", .Expired}, // inside the skew
+		{"2024-01-01T00:00:10Z", .Expired},
 	}
 	for item in cases {
 		testing.expect(t, os.set_env("AWS_CREDENTIAL_EXPIRATION", item.expiration) == nil)
@@ -1371,7 +1347,6 @@ leases_stop_before_expiry_and_static_credentials_are_read_again :: proc(t: ^test
 	defer credential_lease_release(&cache, &held)
 	testing.expect(t, held_error.kind == .None && !held.has_expiry && held.secret_key == "first-secret")
 
-	// The file is rotated. Before the static interval the cache keeps what it has.
 	testing.expect(t, os.write_entire_file(path, "[default]\naws_access_key_id = second-key\naws_secret_access_key = second-secret\n") == nil)
 	clock.now = time.time_add(start, CREDENTIAL_STATIC_REFRESH - time.Second)
 	testing.expect_value(t, credential_refresh(&cache).kind, Credential_Error_Kind.None)
@@ -1386,7 +1361,6 @@ leases_stop_before_expiry_and_static_credentials_are_read_again :: proc(t: ^test
 	credential_lease_release(&cache, &rotated)
 	testing.expect_value(t, held.secret_key, "first-secret")
 
-	// A file that disappears does not take usable static credentials with it.
 	testing.expect(t, os.remove(path) == nil)
 	clock.now = time.time_add(clock.now, CREDENTIAL_STATIC_REFRESH)
 	testing.expect(t, credential_refresh(&cache).kind != .None)
@@ -1427,7 +1401,6 @@ cached_leases_end_at_the_expiry_skew :: proc(t: ^testing.T) {
 	clock.now = time.time_add(expires, -CREDENTIAL_EXPIRY_SKEW)
 	_, ended := credential_lease_cached(&cache)
 	testing.expect_value(t, ended.kind, Credential_Error_Kind.Expired)
-	// The provider still serves the same nearly expired document: not cacheable.
 	testing.expect_value(t, credential_refresh(&cache).kind, Credential_Error_Kind.Expired)
 }
 
@@ -1453,7 +1426,6 @@ metadata_text_is_printable_before_it_reaches_a_url_or_header :: proc(t: ^testing
 	defer os.remove(directory)
 	credential_test_absent(directory)
 	testing.expect(t, os.unset_env("AWS_EC2_METADATA_DISABLED"))
-	// An IMDS token with a control character never becomes a header.
 	bad_token :: proc(request: HTTP_Request) -> ([]u8, HTTP_Result) {
 		sync.atomic_add(&credential_test_bad_token_calls, 1)
 		return transmute([]u8)string("imds\ttoken"), {ok = true, status = .OK}
@@ -1505,7 +1477,6 @@ profile_files_are_read_the_way_the_aws_cli_reads_them :: proc(t: ^testing.T) {
 	path := fmt.aprintf("%s/credentials", directory)
 	defer delete(path)
 	defer os.remove(path)
-	// Each of these gives botocore 2.34.40 the access key "k1" and the secret "s1".
 	accepted := []string {
 		"[default]\naws_access_key_id = k1\naws_secret_access_key = s1\n",
 		"[default]\naws_access_key_id: k1\naws_secret_access_key: s1\n",
@@ -1532,7 +1503,6 @@ profile_files_are_read_the_way_the_aws_cli_reads_them :: proc(t: ^testing.T) {
 			credentials.secret_key,
 		)
 	}
-	// Delimiters inside a value belong to the value.
 	testing.expect(t, os.write_entire_file(path, "[default]\naws_access_key_id = k1\naws_secret_access_key = s1==\naws_session_token = t=1:2\n") == nil)
 	credentials, _, _, _ := credential_profile_load(path, "default", true)
 	testing.expect_value(t, credentials.secret_key, "s1==")
@@ -1550,7 +1520,6 @@ profile_section_headers_end_at_the_last_bracket :: proc(t: ^testing.T) {
 	path := fmt.aprintf("%s/credentials", directory)
 	defer delete(path)
 	defer os.remove(path)
-	// The expectations come from botocore 2.34.40: "key" is what profile "prod" gets.
 	Header_Case :: struct {
 		header: string,
 		key:    string,
@@ -1643,8 +1612,6 @@ credential_rejected_role_names_stop_before_the_document :: proc(t: ^testing.T) {
 	testing.expect(t, os.unset_env("AWS_EC2_METADATA_DISABLED"))
 	long_role := strings.repeat("r", 129)
 	defer delete(long_role)
-	// The fake answers its default role for an empty string, so an empty role
-	// is a bare newline, which the resolver trims to nothing.
 	roles := [?]string{"\n", "a/b", "a?b", "a#b", "a\\b", "a@b", "role\tname", long_role}
 
 	for role, index in roles {
@@ -1707,7 +1674,6 @@ credential_profile_read_errors_stop_resolution :: proc(t: ^testing.T) {
 		source = .Profile,
 	}
 
-	// A profile file over the size limit.
 	testing.expect(t, os.set_env("AWS_SHARED_CREDENTIALS_FILE", path) == nil)
 	oversized: Credential_Cache
 	testing.expect_value(t, credential_test_cache(&oversized, &clock).kind, .None)
@@ -1715,7 +1681,6 @@ credential_profile_read_errors_stop_resolution :: proc(t: ^testing.T) {
 	testing.expect_value(t, http.calls, 0)
 	testing.expect_value(t, credential_cache_destroy(&oversized).kind, .None)
 
-	// A path that is not a regular file is skipped like a missing file, and ECS answers.
 	testing.expect(t, os.set_env("AWS_SHARED_CREDENTIALS_FILE", directory) == nil)
 	not_a_file: Credential_Cache
 	testing.expect_value(t, credential_test_cache(&not_a_file, &clock).kind, .None)
@@ -2075,13 +2040,11 @@ lease_credentials_borrow_the_lease :: proc(t: ^testing.T) {
 	credentials := credential_lease_credentials(lease)
 	testing.expect_value(t, credentials, AWS_Credentials{"old-key", "old-secret", "old-token"})
 
-	// A borrow of the lease's storage, not a copy.
 	testing.expect(t, raw_data(credentials.access_key) == raw_data(lease.access_key))
 	testing.expect(t, raw_data(credentials.secret_key) == raw_data(lease.secret_key))
 	testing.expect(t, raw_data(credentials.session_token) == raw_data(lease.session_token))
 	credential_lease_release(&cache, &lease)
 
-	// A zero lease (release clears it) gives credentials every signer refuses.
 	zero := credential_lease_credentials(lease)
 	testing.expect_value(t, zero, AWS_Credentials{})
 	testing.expect(t, !aws_credentials_valid(zero))
@@ -2139,7 +2102,6 @@ refresher_fills_the_cache_and_stops_promptly :: proc(t: ^testing.T) {
 	testing.expect(t, attempts >= 1)
 	testing.expect_value(t, last.kind, Credential_Error_Kind.None)
 
-	// The thread is joined: no refresh runs after stop.
 	calls := http.calls
 	testing.expect(t, calls >= 1)
 	time.sleep(100 * time.Millisecond)
@@ -2169,7 +2131,6 @@ refresher_rejects_bad_arguments :: proc(t: ^testing.T) {
 	cache: Credential_Cache
 	testing.expect_value(t, credential_test_cache(&cache, &clock).kind, .None)
 
-	// A refresher never started: stop returns at once.
 	idle: Credential_Refresher
 	before := time.tick_now()
 	credential_refresher_stop(&idle)
@@ -2201,7 +2162,6 @@ refresher_rejects_bad_arguments :: proc(t: ^testing.T) {
 	)
 	testing.expect(t, refresher.thread == nil, "a rejected start creates no thread")
 
-	// Starting twice is refused and leaves the running thread alone.
 	testing.expect_value(
 		t,
 		credential_refresher_start(&refresher, &cache, 20 * time.Millisecond, time.Minute).kind,
@@ -2219,8 +2179,6 @@ refresher_rejects_bad_arguments :: proc(t: ^testing.T) {
 	testing.expect_value(t, credential_cache_destroy(&cache).kind, Credential_Error_Kind.None)
 }
 
-// The thread stopping a refresher in refresher_stops_while_a_refresh_is_blocked,
-// kept here because credential_test_wait_until's predicate takes no arguments.
 credential_test_stopper: ^thread.Thread
 
 credential_test_stopper_done :: proc() -> bool {
@@ -2262,7 +2220,6 @@ refresher_stops_while_a_refresh_is_blocked :: proc(t: ^testing.T) {
 		"the refresher's refresh entered the fake provider",
 	)
 
-	// Stop from another thread while the provider holds the refresh.
 	credential_test_stopper = thread.create_and_start_with_data(&refresher, credential_test_stop_refresher)
 	defer credential_test_stopper = nil
 	testing.expect(t, credential_test_stopper != nil)
@@ -2292,9 +2249,6 @@ CREDENTIAL_COPY_ACCESS :: "fixture-access"
 CREDENTIAL_COPY_SECRET :: "fixture-secret-key"
 CREDENTIAL_COPY_TOKEN :: "fixture-session-token"
 
-// credential_resolve clones each value on the temp allocator before
-// aws_credentials_with_http copies it. Fail that second token-sized copy,
-// after the access key and secret copies have succeeded.
 Credential_Copy_Fail :: struct {
 	backing: mem.Allocator,
 	token:   int,

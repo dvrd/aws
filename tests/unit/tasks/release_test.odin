@@ -2,7 +2,6 @@ package main
 
 import "core:testing"
 
-// Unit tests of cmd/tasks/release.odin: versions, bumps and the pre-v1 rule.
 @(test)
 versions_are_strict_and_ordered :: proc(t: ^testing.T) {
 	context.allocator = context.temp_allocator
@@ -45,7 +44,6 @@ subjects_decide_the_bump :: proc(t: ^testing.T) {
 		{{"fix: one"}, "BREAKING-CHANGE: also accepted", .Major},
 		{{"feature: not the feat type", "feat without a colon"}, "mentions BREAKING CHANGE: mid-line", .Patch},
 		{{"fix(a(b))!: malformed scope", "!: no type"}, "", .Patch},
-		// A colon inside the scope belongs to it, as in the release workflow.
 		{{"feat(api:v2): add endpoint"}, "", .Minor},
 		{{"fix(api:v2)!: change results"}, "", .Major},
 		{{"fix(api: unclosed scope"}, "", .Patch},
@@ -61,12 +59,10 @@ subjects_decide_the_bump :: proc(t: ^testing.T) {
 
 @(test)
 breaking_changes_bump_the_minor_version_before_v1 :: proc(t: ^testing.T) {
-	// Before v1 a breaking change is held to minor; the rest is unchanged.
 	testing.expect_value(t, release_bump({0, 2, 0}, .Major), Bump.Minor)
 	testing.expect_value(t, release_bump({0, 2, 0}, .Minor), Bump.Minor)
 	testing.expect_value(t, release_bump({0, 2, 0}, .Patch), Bump.Patch)
 	testing.expect_value(t, version_next({0, 2, 0}, release_bump({0, 2, 0}, .Major)), Version{0, 3, 0})
-	// After v1 the commits decide, a breaking change included.
 	testing.expect_value(t, release_bump({1, 4, 2}, .Major), Bump.Major)
 	testing.expect_value(t, release_bump({1, 4, 2}, .Minor), Bump.Minor)
 	testing.expect_value(t, release_bump({1, 4, 2}, .Patch), Bump.Patch)

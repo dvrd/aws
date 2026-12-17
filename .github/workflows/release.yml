@@ -5,11 +5,6 @@ on:
     branches: [main]
     types: [closed]
   workflow_dispatch:
-
-# A maintainer starts this workflow with a dispatch on main after the release
-# pull request merges; AGENTS.md has the commands. pull_request_target remains.
-# A dispatch whose merge is already tagged exits 0.
-
 permissions:
   contents: write
 
@@ -45,30 +40,21 @@ jobs:
           footer='^BREAKING[ -]CHANGE:'
 
           git merge-base --is-ancestor "$MERGE_SHA" HEAD
-          # A merge that a published release already contains has nothing left
-          # to publish. A rerun of a failed run after a later merge released it
-          # would otherwise publish an older version and mark it Latest.
           containing=$(git tag --contains "$MERGE_SHA" | grep -E "$stable" || true)
           if [[ -n "$containing" ]]; then
             exit 0
           fi
           previous=$(git tag --merged "$MERGE_SHA" --sort=-version:refname | grep -E "$stable" | sed -n '1p' || true)
           range=${previous:+$previous..}$MERGE_SHA
-          # A rerun of an already published pull request has no work to do.
           if [[ -z "$(git rev-list -n 1 "$range")" ]]; then
             exit 0
           fi
 
-          # Every commit since the last release counts, so a run that failed
-          # is finished by the next merge. The largest change wins.
           IFS=. read -r major minor patch <<< "${previous:-v0.0.0}"
           major=${major#v}
-          # The logs go into variables first: grep -q closes a pipe early, and
-          # with pipefail the SIGPIPE of git log would count as "no match".
           subjects=$(git log --format=%s "$range")
           bodies=$(git log --format=%b "$range")
           if grep -qE "$breaking" <<< "$subjects" || grep -qE "$footer" <<< "$bodies"; then
-            # Before v1.0.0 a breaking change raises the minor number.
             if [[ $major -eq 0 ]]; then
               minor=$((minor + 1)); patch=0
             else

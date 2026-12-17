@@ -36,7 +36,7 @@ fixture_get :: proc(request: aws.HTTP_Request) -> ([]u8, aws.HTTP_Result) {
 		return nil, {}
 	}
 	if fixture.object == .Absent {
-		return nil, {status = 404}
+		return nil, {status = .Not_Found}
 	}
 	text := "foreign-private-object"
 	owned: string
@@ -49,7 +49,7 @@ fixture_get :: proc(request: aws.HTTP_Request) -> ([]u8, aws.HTTP_Result) {
 	}
 	body := make([]u8, len(text), request.response_allocator)
 	copy(body, transmute([]u8)text)
-	return body, {status = 200, ok = true, transport_ok = true}
+	return body, {status = .OK, ok = true, transport_ok = true}
 }
 
 fixture_write :: proc(request: aws.HTTP_Request) -> ([]u8, aws.HTTP_Result) {
@@ -63,7 +63,7 @@ fixture_write :: proc(request: aws.HTTP_Request) -> ([]u8, aws.HTTP_Result) {
 		}
 	}
 	testing.expect(fixture.t, signed)
-	if request.method == "POST" {
+	if request.method == .POST {
 		fixture.sends += 1
 		testing.expect_value(fixture.t, request.url, "https://email.us-east-1.amazonaws.com/v2/email/outbound-emails")
 		testing.expect(fixture.t, strings.contains(string(request.body), `"ToAddresses":["success@simulator.amazonses.com"]`))
@@ -72,13 +72,13 @@ fixture_write :: proc(request: aws.HTTP_Request) -> ([]u8, aws.HTTP_Result) {
 			return nil, {error = surf.http_failure(net.TCP_Recv_Error.Connection_Closed)}
 		}
 
-		return transmute([]u8)string(`{"MessageId":"fixture-message"}`), {ok = true, status = 200}
+		return transmute([]u8)string(`{"MessageId":"fixture-message"}`), {ok = true, status = .OK}
 	}
 	testing.expect(
 		fixture.t,
 		strings.has_prefix(request.url, "https://webtools-qualification-fixture.s3.us-east-1.amazonaws.com/qualification/"),
 	)
-	if request.method == "PUT" {
+	if request.method == .PUT {
 		fixture.puts += 1
 		fixture.object = .Owned
 		expected := strings.concatenate({PAYLOAD_PREFIX, TEST_RUN})
@@ -89,9 +89,9 @@ fixture_write :: proc(request: aws.HTTP_Request) -> ([]u8, aws.HTTP_Result) {
 			return nil, {error = surf.http_failure(net.TCP_Recv_Error.Connection_Closed)}
 		}
 
-		return nil, {ok = true, status = 200}
+		return nil, {ok = true, status = .OK}
 	}
-	testing.expect_value(fixture.t, request.method, "DELETE")
+	testing.expect_value(fixture.t, request.method, .DELETE)
 	fixture.deletes += 1
 	if !fixture.delete_mismatch {
 		fixture.object = .Absent
@@ -99,7 +99,7 @@ fixture_write :: proc(request: aws.HTTP_Request) -> ([]u8, aws.HTTP_Result) {
 	if fixture.delete_unknown {
 		return nil, {error = surf.http_failure(net.TCP_Recv_Error.Connection_Closed)}
 	}
-	return nil, {ok = true, status = 204}
+	return nil, {ok = true, status = .No_Content}
 }
 
 fixture_probe :: proc(fixture: ^Fixture, action: Action, scope := TEST_SCOPE) -> Result {

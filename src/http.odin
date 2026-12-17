@@ -14,13 +14,13 @@ HTTP_Execute :: proc(request: HTTP_Request) -> ([]u8, HTTP_Result)
 // A request header. An empty value is sent.
 HTTP_Header :: async.HTTP_Header
 
-// One buffered request. Optional upload_file streams upload_size bytes instead of body.
+// One buffered request: async's shared request, and how to send it. CONNECT, TRACE
+// and an unknown method are refused, and so is a request with trailers. Optional
+// upload_file streams upload_size bytes instead of body.
 // response_bytes_max of 0 means HTTP_RESPONSE_LIMIT. A zero response_allocator
 // copies the body into context.temp_allocator; a set allocator owns it.
 HTTP_Request :: struct {
-	method, url:         string,
-	body:                []u8,
-	headers:             []HTTP_Header,
+	using http:          async.HTTP_Request,
 	ca_file:             string,
 	allow_http:          bool,
 	timeout_ms:          i64,
@@ -30,9 +30,10 @@ HTTP_Request :: struct {
 	response_allocator:  mem.Allocator,
 }
 
-// A complete HTTP response can be non-2xx without a transport failure.
+// A complete HTTP response can be non-2xx without a transport failure. status is
+// .None when no answer arrived.
 HTTP_Result :: struct {
-	status:       int,
+	status:       async.HTTP_Status,
 	ok:           bool,
 	transport_ok: bool,
 	error:        surf.HTTP_Error,
@@ -60,17 +61,14 @@ http_execute_default :: proc(request: HTTP_Request) -> ([]u8, HTTP_Result) {
 	if parse_error != nil {
 		return nil, {error = http_url_refused(parse_error)}
 	}
-	method, known := http_method(request.method)
-	if !known {
-		return nil, {error = http_refused(.Invalid_Method)}
-	}
 	if failure := http_headers_validate(request.headers); failure.cause != nil {
 		return nil, {error = failure}
 	}
 	// Only PUT and POST carry the body, and an upload file replaces it.
-	payload := request.body
-	if request.upload_file != nil || (method != .PUT && method != .POST) {
-		payload = nil
+	call := request.http
+	call.url = target
+	if request.upload_file != nil || (call.method != .PUT && call.method != .POST) {
+		call.body = nil
 	}
 	config := http_execute_config(request, parsed.secure)
 	// Kept until this procedure returns.
@@ -93,12 +91,6 @@ http_execute_default :: proc(request: HTTP_Request) -> ([]u8, HTTP_Result) {
 		}
 		config.tls.roots = roots
 	}
-	call := surf.Request {
-		method  = method,
-		url     = target,
-		headers = request.headers,
-		body    = payload,
-	}
 	response: surf.Response
 	error: surf.HTTP_Error
 	owned := request.response_allocator.procedure != nil
@@ -119,12 +111,11 @@ http_execute_default :: proc(request: HTTP_Request) -> ([]u8, HTTP_Result) {
 	}
 	defer surf.response_destroy(&response)
 	if error.cause != nil {
-		return nil, {status = int(error.status), error = error}
+		return nil, {status = error.status, error = error}
 	}
-	status := int(response.status)
 	result := HTTP_Result {
-		status       = status,
-		ok           = status >= 200 && status < 300,
+		status       = response.status,
+		ok           = http_status_ok(response.status),
 		transport_ok = true,
 	}
 	if owned {
@@ -213,7 +204,9 @@ http_request_validate :: proc(request: HTTP_Request) -> surf.HTTP_Error {
 	if !request.allow_http && !parsed.secure {
 		return http_refused(.Insecure_URL)
 	}
-	if !async.http_header_name_valid(request.method) {
+	// A tunnel, a TRACE and an unknown method are nothing AWS answers.
+	#partial switch request.method {
+	case .CONNECT, .TRACE, .Other:
 		return http_refused(.Invalid_Method)
 	}
 	if request.timeout_ms <= 0 || request.timeout_ms > HTTP_TIMEOUT_MAX_MS || request.upload_size < 0 {
@@ -221,6 +214,9 @@ http_request_validate :: proc(request: HTTP_Request) -> surf.HTTP_Error {
 	}
 	if request.response_bytes_max < 0 || request.response_bytes_max > S3_GET_BYTES_MAX {
 		return http_refused(.Invalid_Config)
+	}
+	if len(request.trailers) > 0 {
+		return http_refused(.Invalid_Trailer)
 	}
 	for header in request.headers {
 		if strings.contains_any(header.name, "\r\n\x00") || strings.contains_any(header.value, "\r\n\x00") {
@@ -272,22 +268,6 @@ http_body_allocation_error :: proc(error: mem.Allocator_Error, status: async.HTT
 }
 
 @(private)
-http_method :: proc(method: string) -> (surf.Method, bool) {
-	switch method {
-	case "GET":
-		return .GET, true
-	case "POST":
-		return .POST, true
-	case "PATCH":
-		return .PATCH, true
-	case "HEAD":
-		return .HEAD, true
-	case "PUT":
-		return .PUT, true
-	case "DELETE":
-		return .DELETE, true
-	case "OPTIONS":
-		return .OPTIONS, true
-	}
-	return {}, false
+http_status_ok :: proc(status: async.HTTP_Status) -> bool {
+	return int(status) >= 200 && int(status) <= 299
 }

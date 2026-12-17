@@ -134,13 +134,13 @@ ses_send :: proc(
 	url := fmt.tprintf("https://%s%s", host, path)
 	context.temp_allocator = mem.arena_allocator(&temp.arena)
 	data, result := http_execute(
-		{method = "POST", url = url, body = payload, headers = headers, timeout_ms = SES_TIMEOUT_MS},
+		{method = .POST, url = url, body = payload, headers = headers, timeout_ms = SES_TIMEOUT_MS},
 	)
 	// A status means SES answered: only its absence makes a retry safe.
-	if result.status == 0 {
+	if result.status == .None {
 		return .Unavailable
 	}
-	if result.status != 200 {
+	if result.status != .OK {
 		return .Rejected
 	}
 	if !result.ok {
@@ -187,7 +187,7 @@ ses_headers :: proc(region: string, credentials: AWS_Credentials, host, stamp: s
 		{
 			service = "ses",
 			region = region,
-			method = "POST",
+			method = .POST,
 			path = "/v2/email/outbound-emails",
 			headers = signed_headers[:count],
 			payload_hash = string(payload_hash[:]),

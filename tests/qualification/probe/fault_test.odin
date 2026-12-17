@@ -4,6 +4,7 @@ import aws "shared:aws"
 import "core:encoding/json"
 import "core:strings"
 import "core:testing"
+import "shared:async"
 
 // These are deterministic SDK/qualification boundary faults, not live providers.
 AWS_Qualification_Fault :: struct {
@@ -27,23 +28,23 @@ aws_fault_get :: proc(request: aws.HTTP_Request) -> ([]u8, aws.HTTP_Result) {
 		body := make([]u8, len(raw), request.response_allocator)
 		copy(body, transmute([]u8)raw)
 		// Let s3_get classify the status and dispose of this body.
-		return body, {status = fault.status}
+		return body, {status = async.HTTP_Status(fault.status)}
 	}
 	if fault.object == .Absent {
-		return nil, {status = 404}
+		return nil, {status = .Not_Found}
 	}
 	owned := strings.concatenate({PAYLOAD_PREFIX, TEST_RUN})
 	defer delete(owned)
 	body := make([]u8, len(owned), request.response_allocator)
 	copy(body, transmute([]u8)owned)
-	return body, {status = 200, ok = true, transport_ok = true}
+	return body, {status = .OK, ok = true, transport_ok = true}
 }
 aws_fault_write :: proc(request: aws.HTTP_Request) -> ([]u8, aws.HTTP_Result) {
 	fault := cast(^AWS_Qualification_Fault)context.user_ptr
 	fault.writes += 1
 	testing.expect(fault.t, !request.allow_http && request.timeout_ms <= 15000)
-	testing.expect(fault.t, request.method == "PUT" || request.method == "DELETE" || request.method == "POST")
-	return nil, {status = fault.status}
+	testing.expect(fault.t, request.method == .PUT || request.method == .DELETE || request.method == .POST)
+	return nil, {status = async.HTTP_Status(fault.status)}
 }
 aws_fault_probe :: proc(fault: ^AWS_Qualification_Fault, action: Action, scope := TEST_SCOPE) -> Result {
 	previous := context.user_ptr

@@ -28,7 +28,8 @@ S3_Observed_Code :: enum {
 S3_Read_Observation :: struct {
 	execute:       aws.HTTP_Execute,
 	data:          rawptr,
-	calls, status: int,
+	status:        async.HTTP_Status,
+	calls:         int,
 	code:          S3_Observed_Code,
 }
 
@@ -139,7 +140,7 @@ observed_get :: proc(request: aws.HTTP_Request) -> ([]u8, aws.HTTP_Result) {
 		body, result = capture.execute(request)
 	}
 	capture.status = result.status
-	if result.status != 0 && (result.status < 200 || result.status > 299) {
+	if result.status != .None && (int(result.status) < 200 || int(result.status) > 299) {
 		capture.code = observed_error_code(body)
 	}
 	return body, result

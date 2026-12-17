@@ -5,13 +5,15 @@ import "core:os"
 import "core:strings"
 import "core:sync"
 import "core:testing"
+import "shared:async"
 
 AWS_Test_HTTP :: struct {
 	t:                 ^testing.T,
 	calls:             int,
-	method, url, body: string,
+	method:            async.HTTP_Method,
+	url, body:         string,
 	file_body:         bool,
-	status:            int,
+	status:            async.HTTP_Status,
 	response:          string,
 	ok:                bool,
 }

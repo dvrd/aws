@@ -51,18 +51,14 @@ s3_observe :: proc(started: time.Tick, ok: bool) {
 
 // Whether a PUT or DELETE may have changed the object: Not_Sent means it surely
 // did not, Response_Received means S3 answered, Unknown means it may have.
-S3_Write_Effect :: enum u8 {
-	Unknown,
-	Not_Sent,
-	Response_Received,
-}
+S3_Write_Effect :: surf.HTTP_Write_Effect
 
-// The outcome of a PUT or DELETE. status is 0 when no answer arrived. Success is
+// The outcome of a PUT or DELETE. status is .None when no answer arrived. Success is
 // error == .None. A 2xx whose body could not be read is Unavailable with
 // Response_Received: S3 stored the object, and a retry is safe because PUT and
 // DELETE are idempotent.
 S3_Result :: struct {
-	status: int,
+	status: async.HTTP_Status,
 	error:  S3_Error,
 	effect: S3_Write_Effect,
 }
@@ -219,7 +215,7 @@ s3_put :: proc(
 	return s3_object_request_at(
 		config,
 		credentials,
-		"PUT",
+		.PUT,
 		key,
 		body,
 		content_type,
@@ -300,7 +296,7 @@ s3_put_file :: proc(
 	return s3_object_request_at(
 		config,
 		credentials,
-		"PUT",
+		.PUT,
 		key,
 		nil,
 		content_type,
@@ -357,7 +353,7 @@ s3_delete :: proc(
 	return s3_object_request_at(
 		config,
 		credentials,
-		"DELETE",
+		.DELETE,
 		key,
 		nil,
 		"",
@@ -370,7 +366,8 @@ s3_delete :: proc(
 s3_object_request_at :: proc(
 	config: S3_Config,
 	credentials: AWS_Credentials,
-	method, key: string,
+	method: async.HTTP_Method,
+	key: string,
 	body: []byte,
 	content_type: string,
 	now: time.Time,
@@ -429,13 +426,13 @@ s3_object_request_at :: proc(
 		},
 	)
 	error := s3_status_error(result.status)
-	if result.status == 0 {
+	if result.status == .None {
 		error = s3_transport_error(result.error)
 	} else if error == .None && !result.ok {
 		error = .Unavailable
 	}
 	effect := S3_Write_Effect.Response_Received
-	if result.status == 0 {
+	if result.status == .None {
 		effect = .Not_Sent if result.error.write_effect == .Not_Sent else .Unknown
 	}
 	s3_observe(started, error == .None)
@@ -448,7 +445,8 @@ s3_object_request_at :: proc(
 s3_object_sign :: proc(
 	config: S3_Config,
 	credentials: AWS_Credentials,
-	method, key: string,
+	method: async.HTTP_Method,
+	key: string,
 	body: []byte,
 	content_type: string,
 	now: time.Time,
@@ -519,12 +517,7 @@ s3_input_valid :: proc(config: S3_Config, credentials: AWS_Credentials, key: str
 // url and headers borrow context.temp_allocator and body the caller's bytes, so the
 // transport must copy them. The signature is bound to its time: rebuild for a late retry.
 // The transport supplies the timeout and ca_file's trust, and calls s3_observe if wanted.
-S3_Request :: struct {
-	method:  string, // "GET", "HEAD", "PUT" or "DELETE"
-	url:     string,
-	headers: []S3_Header,
-	body:    []u8,
-}
+S3_Request :: async.HTTP_Request
 
 // Signs an upload of body without sending it. now is the signing time; the zero
 // time means time.now(). Nothing is returned when the input is invalid.
@@ -539,7 +532,7 @@ s3_put_request :: proc(
 	S3_Request,
 	bool,
 ) {
-	return s3_request(config, credentials, "PUT", key, body, content_type, signing_time(now))
+	return s3_request(config, credentials, .PUT, key, body, content_type, signing_time(now))
 }
 
 // Signs a delete without sending it; see s3_put_request.
@@ -552,7 +545,7 @@ s3_delete_request :: proc(
 	S3_Request,
 	bool,
 ) {
-	return s3_request(config, credentials, "DELETE", key, nil, "", signing_time(now))
+	return s3_request(config, credentials, .DELETE, key, nil, "", signing_time(now))
 }
 
 // Signs a download without sending it; see s3_put_request. The transport bounds
@@ -566,7 +559,7 @@ s3_get_request :: proc(
 	S3_Request,
 	bool,
 ) {
-	return s3_request(config, credentials, "GET", key, nil, "", signing_time(now))
+	return s3_request(config, credentials, .GET, key, nil, "", signing_time(now))
 }
 
 // Signs a metadata request (size, type, existence) without sending it; see
@@ -580,7 +573,7 @@ s3_head_request :: proc(
 	S3_Request,
 	bool,
 ) {
-	return s3_request(config, credentials, "HEAD", key, nil, "", signing_time(now))
+	return s3_request(config, credentials, .HEAD, key, nil, "", signing_time(now))
 }
 
 S3_KEY_BYTES_MAX :: 1024 // S3's own limit on a key
@@ -608,7 +601,8 @@ s3_key_strict :: proc(key: string) -> bool {
 s3_request :: proc(
 	config: S3_Config,
 	credentials: AWS_Credentials,
-	method, key: string,
+	method: async.HTTP_Method,
+	key: string,
 	body: []byte,
 	content_type: string,
 	now: time.Time,
@@ -639,7 +633,8 @@ s3_object_headers :: proc(
 	builder: ^strings.Builder,
 	config: S3_Config,
 	credentials: AWS_Credentials,
-	method, host, path, digest, stamp, content_type: string,
+	method: async.HTTP_Method,
+	host, path, digest, stamp, content_type: string,
 ) -> (
 	headers: []HTTP_Header,
 	ok: bool,
@@ -785,7 +780,7 @@ s3_download_url :: proc(
 		{
 			service = "s3",
 			region = config.region,
-			method = "GET",
+			method = .GET,
 			path = text[path_start:path_end],
 			query = text[query_start:],
 			headers = signed_headers[:],
@@ -914,14 +909,18 @@ S3_Error :: enum u8 {
 	Unavailable, // no answer, a timeout, 408/429/5xx: retry later
 }
 
-// The error for an HTTP status S3 answered with; 0 means no answer arrived.
-s3_status_error :: proc(status: int) -> S3_Error {
-	switch {
-	case status >= 200 && status <= 299:
-		return .None
-	case status == 404:
+// The error for an HTTP status S3 answered with; .None means no answer arrived.
+s3_status_error :: proc(status: async.HTTP_Status) -> S3_Error {
+	#partial switch status {
+	case .None, .Request_Timeout, .Too_Many_Requests:
+		return .Unavailable
+	case .Not_Found:
 		return .Not_Found
-	case status == 0 || status == 408 || status == 429 || status >= 500:
+	}
+	if http_status_ok(status) {
+		return .None
+	}
+	if int(status) >= 500 {
 		return .Unavailable
 	}
 	return .Rejected
@@ -1039,7 +1038,7 @@ s3_get :: proc(
 	url, headers, signed := s3_object_sign(
 		config,
 		credentials,
-		"GET",
+		.GET,
 		key,
 		nil,
 		"",
@@ -1052,7 +1051,7 @@ s3_get :: proc(
 	started := time.tick_now()
 	body, result := http_execute(
 		{
-			method = "GET",
+			method = .GET,
 			url = url,
 			headers = headers,
 			ca_file = config.ca_file,
@@ -1067,7 +1066,7 @@ s3_get :: proc(
 	// short for exceeding bytes_max: error answers are small XML documents that
 	// a tight bound can still exceed. Body_Oversized on a 2xx is Too_Large.
 	error := s3_status_error(result.status)
-	if result.status == 0 {
+	if result.status == .None {
 		error = s3_transport_error(result.error)
 	} else if error == .None && surf.error_cause(result.error) == async.HTTP_Error.Body_Oversized {
 		error = .Too_Large

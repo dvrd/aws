@@ -13,15 +13,20 @@ http_execute_default_refuses_before_dialing :: proc(t: ^testing.T) {
 		request: HTTP_Request,
 		cause:   async.HTTP_Error,
 	} {
-		{{method = "GET", url = "http://127.0.0.1:9/", timeout_ms = 1000}, .Insecure_URL},
-		{{method = "GET", url = "ftp://127.0.0.1/", timeout_ms = 1000}, .Invalid_URL},
-		{{method = "G ET", url = "https://127.0.0.1:9/", timeout_ms = 1000}, .Invalid_Method},
-		{{method = "BREW", url = "https://127.0.0.1:9/", timeout_ms = 1000}, .Invalid_Method},
-		{{method = "GET", url = "https://127.0.0.1:9/", timeout_ms = 0}, .Invalid_Config},
-		{{method = "GET", url = "https://127.0.0.1:9/", timeout_ms = 120001}, .Invalid_Config},
-		{{method = "PUT", url = "https://127.0.0.1:9/", timeout_ms = 1000, upload_size = -1}, .Invalid_Config},
-		{{method = "GET", url = "https://127.0.0.1:9/", timeout_ms = 1000, headers = {{name = "X-A", value = "1\r\n"}}}, .Invalid_Header},
-		{{method = "GET", url = "https://127.0.0.1:9/", timeout_ms = 1000, headers = {{name = "X A", value = "1"}}}, .Invalid_Header},
+		{{method = .GET, url = "http://127.0.0.1:9/", timeout_ms = 1000}, .Insecure_URL},
+		{{method = .GET, url = "ftp://127.0.0.1/", timeout_ms = 1000}, .Invalid_URL},
+		{{method = .CONNECT, url = "https://127.0.0.1:9/", timeout_ms = 1000}, .Invalid_Method},
+		{{method = .TRACE, url = "https://127.0.0.1:9/", timeout_ms = 1000}, .Invalid_Method},
+		{{method = .Other, url = "https://127.0.0.1:9/", timeout_ms = 1000}, .Invalid_Method},
+		{{method = .GET, url = "https://127.0.0.1:9/", timeout_ms = 0}, .Invalid_Config},
+		{{method = .GET, url = "https://127.0.0.1:9/", timeout_ms = 120001}, .Invalid_Config},
+		{{method = .PUT, url = "https://127.0.0.1:9/", timeout_ms = 1000, upload_size = -1}, .Invalid_Config},
+		{
+			{method = .PUT, url = "https://127.0.0.1:9/", timeout_ms = 1000, trailers = {{name = "X-A", value = "1"}}},
+			.Invalid_Trailer,
+		},
+		{{method = .GET, url = "https://127.0.0.1:9/", timeout_ms = 1000, headers = {{name = "X-A", value = "1\r\n"}}}, .Invalid_Header},
+		{{method = .GET, url = "https://127.0.0.1:9/", timeout_ms = 1000, headers = {{name = "X A", value = "1"}}}, .Invalid_Header},
 	}
 
 	for c in cases {
@@ -30,11 +35,11 @@ http_execute_default_refuses_before_dialing :: proc(t: ^testing.T) {
 		testing.expect(t, network_client.error_cause(result.error) == c.cause)
 		testing.expect_value(t, result.error.phase, network_client.HTTP_Phase.Configuration)
 		testing.expect_value(t, result.error.write_effect, network_client.HTTP_Write_Effect.Not_Sent)
-		testing.expect(t, !result.ok && !result.transport_ok && result.status == 0)
+		testing.expect(t, !result.ok && !result.transport_ok && result.status == .None)
 	}
 
 	_, missing := http_execute_default(
-		{method = "GET", url = "https://127.0.0.1:9/", timeout_ms = 1000, ca_file = "/nonexistent/aws-ca.pem"},
+		{method = .GET, url = "https://127.0.0.1:9/", timeout_ms = 1000, ca_file = "/nonexistent/aws-ca.pem"},
 	)
 	testing.expect(
 		t,
@@ -61,12 +66,14 @@ http_header_values_are_accepted_as_given :: proc(t: ^testing.T) {
 }
 
 @(test)
-http_methods_are_the_seven_tokens :: proc(t: ^testing.T) {
-	for token in ([]string{"GET", "POST", "PATCH", "HEAD", "PUT", "DELETE", "OPTIONS"}) {
-		_, known := http_method(token)
-		testing.expect(t, known, token)
+http_requests_allow_the_methods_aws_answers :: proc(t: ^testing.T) {
+	for method in async.HTTP_Method {
+		request := HTTP_Request {
+			method     = method,
+			url        = "https://127.0.0.1:9/",
+			timeout_ms = 1000,
+		}
+		refused := network_client.error_cause(http_request_validate(request)) == async.HTTP_Error.Invalid_Method
+		testing.expect_value(t, refused, method == .CONNECT || method == .TRACE || method == .Other)
 	}
-
-	_, known := http_method("get")
-	testing.expect(t, !known, "methods are case-sensitive")
 }

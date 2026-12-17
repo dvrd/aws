@@ -241,7 +241,7 @@ fuzz_cache_http :: proc(request: HTTP_Request) -> ([]u8, HTTP_Result) {
 		state.pending_token,
 		fuzz_cache_stamp(state.document_expires),
 	)
-	return transmute([]u8)body, {ok = true, status = 200, transport_ok = true}
+	return transmute([]u8)body, {ok = true, status = .OK, transport_ok = true}
 }
 
 fuzz_cache_stamp :: proc(instant: time.Time) -> string {

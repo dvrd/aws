@@ -8,6 +8,7 @@ import "core:strings"
 import "core:sync"
 import "core:thread"
 import "core:time"
+import "shared:async"
 
 // How a server uses the cache; doc.odin says which call suits which thread.
 //
@@ -1015,7 +1016,7 @@ credential_fetch_ec2 :: proc(
 ) {
 	reply, ok := credential_metadata_call(
 		resolver.execute,
-		"PUT",
+		.PUT,
 		"http://169.254.169.254/latest/api/token",
 		{{name = "X-aws-ec2-metadata-token-ttl-seconds", value = "60"}},
 	)
@@ -1032,7 +1033,7 @@ credential_fetch_ec2 :: proc(
 	token_header := HTTP_Header{name = "X-aws-ec2-metadata-token", value = token}
 	role, role_ok := credential_metadata_call(
 		resolver.execute,
-		"GET",
+		.GET,
 		"http://169.254.169.254/latest/meta-data/iam/security-credentials/",
 		{token_header},
 	)
@@ -1068,7 +1069,7 @@ credential_fetch_document :: proc(
 	if !credential_metadata_url_permitted(url) {
 		return nil, {kind = .Unavailable, source = source}
 	}
-	data, ok := credential_metadata_call(resolver.execute, "GET", url, headers)
+	data, ok := credential_metadata_call(resolver.execute, .GET, url, headers)
 	// The reply is the document that carries the secret, not only its decoded copy.
 	defer credential_reply_wipe(resolver.execute, data)
 	document: struct {
@@ -1122,7 +1123,8 @@ CREDENTIAL_METADATA_TIMEOUT_MS :: 1500
 @(private)
 credential_metadata_call :: proc(
 	execute: HTTP_Execute,
-	method, url: string,
+	method: async.HTTP_Method,
+	url: string,
 	headers: []HTTP_Header,
 ) -> (
 	[]byte,

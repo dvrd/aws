@@ -3,6 +3,7 @@ package aws
 import "core:fmt"
 import "core:strings"
 import "core:testing"
+import "shared:async"
 
 // Unit tests of src/sigv4.odin: the streaming signer against the string signer
 // and the botocore references it replaces.
@@ -11,7 +12,9 @@ import "core:testing"
 sigv4_streaming_matches_the_string_signer :: proc(t: ^testing.T) {
 	stamp :: "20130524T000000Z"
 	Case :: struct {
-		secret, method, path, payload_hash, service, region: string,
+		secret: string,
+		method: async.HTTP_Method,
+		path, payload_hash, service, region: string,
 		headers:                                             []Sigv4_Header,
 		signature:                                           string, // from tests/conformance/botocore_test.odin
 	}
@@ -19,7 +22,7 @@ sigv4_streaming_matches_the_string_signer :: proc(t: ^testing.T) {
 	cases := []Case {
 		{
 			"secret/with+chars==",
-			"POST",
+			.POST,
 			"/v2/email/outbound-emails",
 			s3_sha256(transmute([]u8)ses_payload),
 			"ses",
@@ -34,7 +37,7 @@ sigv4_streaming_matches_the_string_signer :: proc(t: ^testing.T) {
 		},
 		{
 			"LLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLL",
-			"GET",
+			.GET,
 			"/a%20b/c%2Bd",
 			EMPTY_PAYLOAD_SHA256,
 			"s3",
@@ -49,7 +52,7 @@ sigv4_streaming_matches_the_string_signer :: proc(t: ^testing.T) {
 		},
 		{
 			"wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
-			"PUT",
+			.PUT,
 			"/examplebucket/a",
 			s3_sha256(transmute([]u8)string("payload-a")),
 			"s3",
@@ -68,7 +71,7 @@ sigv4_streaming_matches_the_string_signer :: proc(t: ^testing.T) {
 			canonical_headers = fmt.tprintf("%s%s:%s\n", canonical_headers, header.name, header.value)
 			signed = fmt.tprintf("%s%s%s", signed, ";" if i > 0 else "", header.name)
 		}
-		canonical := fmt.tprintf("%s\n%s\n\n%s\n%s\n%s", c.method, c.path, canonical_headers, signed, c.payload_hash)
+		canonical := fmt.tprintf("%s\n%s\n\n%s\n%s\n%s", async.http_method_text(c.method), c.path, canonical_headers, signed, c.payload_hash)
 		scope := fmt.tprintf("%s/%s/%s/aws4_request", stamp[:8], c.region, c.service)
 		expected := s3_signature(c.secret, c.region, stamp, scope, canonical, c.service)
 
@@ -100,7 +103,7 @@ empty_payload_constant_is_the_sha256_of_nothing :: proc(t: ^testing.T) {
 sigv4_refuses_a_stamp_without_a_date :: proc(t: ^testing.T) {
 	signature: [64]u8
 	signature[0] = 'x'
-	sigv4_sign("secret", {service = "s3", region = "us-east-1", method = "GET", path = "/", stamp = "2013"}, &signature)
+	sigv4_sign("secret", {service = "s3", region = "us-east-1", method = .GET, path = "/", stamp = "2013"}, &signature)
 	testing.expect_value(t, signature, [64]u8{})
 }
 

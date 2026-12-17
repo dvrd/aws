@@ -65,16 +65,12 @@ fuzz_text_checks_accept_only_what_they_promise :: proc(t: ^testing.T) {
 			fuzz_ok(t, permitted, round, url)
 		}
 
-		// A value the validator accepts reaches the transport byte for byte.
+		// A value the validator accepts cannot end its line.
 		value := fuzz_text(&fuzz, 24, "Name: value\t :")
 		header := HTTP_Header{name = "X-Trace", value = value}
-		fields, wire_error := http_headers_wire({header})
-		if wire_error.kind == .None {
+		if http_headers_validate({header}).cause == nil {
 			accepted[5] += 1
-			same := len(fields) == 1 && fields[0].name == header.name && fields[0].value == value
-			fuzz_ok(t, same, round, value)
-		} else {
-			fuzz_ok(t, wire_error.kind == .Invalid_Header, round, "a rejected header is invalid")
+			fuzz_ok(t, !strings.contains_any(value, "\r\n\x00"), round, value)
 		}
 
 		credentials := AWS_Credentials{

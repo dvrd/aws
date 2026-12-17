@@ -3,10 +3,13 @@ import aws "shared:aws"
 import "core:encoding/json"
 import "core:strings"
 import "core:testing"
+import "shared:async"
+import "shared:surf"
 
 Observed_Fixture :: struct {
 	t:                    ^testing.T,
-	status, gets, writes: int,
+	status:               async.HTTP_Status,
+	gets, writes:         int,
 	body, token, url:     string,
 	sequence:             bool,
 }
@@ -34,7 +37,7 @@ observed_fixture_get :: proc(request: aws.HTTP_Request) -> ([]u8, aws.HTTP_Resul
 	text := s.body
 	status := s.status
 	if s.sequence {
-		status = s.gets == 1 ? 404 : 403
+		status = .Not_Found if s.gets == 1 else .Forbidden
 		text =
 			s.gets == 1 \
 				? "<Error><Code>NoSuchKey</Code></Error>" \
@@ -42,7 +45,7 @@ observed_fixture_get :: proc(request: aws.HTTP_Request) -> ([]u8, aws.HTTP_Resul
 	}
 	body := make([]u8, len(text), request.response_allocator)
 	copy(body, transmute([]u8)text)
-	return body, {status = status, ok = status >= 200 && status <= 299, transport_ok = status != 0}
+	return body, {status = status, ok = int(status) >= 200 && int(status) <= 299, transport_ok = status != .None}
 }
 observed_fixture_write :: proc(_: aws.HTTP_Request) -> ([]u8, aws.HTTP_Result) {
 	s := cast(^Observed_Fixture)context.user_ptr
@@ -92,7 +95,7 @@ missing_bucket_is_not_qualification_absence_or_permission_to_write :: proc(t: ^t
 	for action in ([]Action{.Read, .Put, .Delete}) {
 		s := Observed_Fixture {
 			t      = t,
-			status = 404,
+			status = .Not_Found,
 			body   = "<Error><Code>NoSuchBucket</Code></Error>",
 		}
 
@@ -107,7 +110,7 @@ missing_bucket_is_not_qualification_absence_or_permission_to_write :: proc(t: ^t
 
 	s := Observed_Fixture {
 		t      = t,
-		status = 404,
+		status = .Not_Found,
 		body   = "<Error><Code>NoSuchKey</Code></Error>",
 	}
 
@@ -148,7 +151,7 @@ observed_read_then_put_retains_status_token_and_no_extra_call :: proc(t: ^testin
 unknown_provider_codes_are_redacted_without_reclassifying_sdk_errors :: proc(t: ^testing.T) {
 	s := Observed_Fixture {
 		t      = t,
-		status = 403,
+		status = .Forbidden,
 		body   = "<Error><Code>private-code</Code><Message>private-message</Message></Error>",
 	}
 
@@ -169,18 +172,19 @@ production_observer_uses_native_default_guards_and_refuses_second_execution :: p
 	context.user_ptr = &capture
 	defer context.user_ptr = previous
 	request := aws.HTTP_Request {
-		method     = "GET",
+		method     = .GET,
 		url        = "https://127.0.0.1:9/",
 		timeout_ms = 0,
 	}
 	body, result := observed_get(request)
-	testing.expect(t, body == nil && result.status == 0 && result.error.kind == .Invalid_Config)
+	testing.expect(t, body == nil && result.status == .None)
+	testing.expect(t, surf.error_cause(result.error) == async.HTTP_Error.Invalid_Config)
 	direct, direct_result := aws.http_execute_default(request)
 	testing.expect(
 		t,
-		direct == nil && direct_result.status == result.status && direct_result.error.kind == result.error.kind,
+		direct == nil && direct_result.status == result.status && direct_result.error.cause == result.error.cause,
 	)
-	testing.expect(t, capture.calls == 1 && capture.status == 0 && capture.code == .None)
+	testing.expect(t, capture.calls == 1 && capture.status == .None && capture.code == .None)
 	_, repeated := observed_get(request)
-	testing.expect(t, repeated.error.kind == .Invalid_Config && capture.calls == 1)
+	testing.expect(t, surf.error_cause(repeated.error) == async.HTTP_Error.Invalid_Config && capture.calls == 1)
 }

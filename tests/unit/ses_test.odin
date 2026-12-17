@@ -6,6 +6,7 @@ import "core:strings"
 import "core:sync"
 import "core:testing"
 import "core:time"
+import "shared:async"
 
 @(test)
 ses_operation_uses_injected_http_and_preserves_outcomes :: proc(t: ^testing.T) {
@@ -20,10 +21,10 @@ ses_operation_uses_injected_http_and_preserves_outcomes :: proc(t: ^testing.T) {
 
 	state := AWS_Test_HTTP {
 		t        = t,
-		method   = "POST",
+		method   = .POST,
 		url      = "https://email.us-east-1.amazonaws.com/v2/email/outbound-emails",
 		body     = `{"FromEmailAddress":"from@example.test","Destination":{"ToAddresses":["to@example.test"]},"Content":{"Simple":{"Subject":{"Data":"subject","Charset":"UTF-8"},"Body":{"Text":{"Data":"body","Charset":"UTF-8"}}}}}`,
-		status   = 200,
+		status   = .OK,
 		response = `{"MessageId":"fixture-message"}`,
 		ok       = true,
 	}
@@ -40,14 +41,14 @@ ses_operation_uses_injected_http_and_preserves_outcomes :: proc(t: ^testing.T) {
 		ses_send(config, credentials, "subject", "body", time.Time{}, aws_test_http),
 		.Invalid_Response,
 	)
-	state.status = 403
+	state.status = .Forbidden
 	testing.expect_value(t, ses_send(config, credentials, "subject", "body", time.Time{}, aws_test_http), .Rejected)
-	state.status = 0
+	state.status = .None
 	state.ok = false
 	testing.expect_value(t, ses_send(config, credentials, "subject", "body", time.Time{}, aws_test_http), .Unavailable)
 	// SES answered 200 but the body was lost: the message was accepted, so this
 	// must never be reported as Unavailable (which invites a resend).
-	state.status = 200
+	state.status = .OK
 	state.ok = false
 	testing.expect_value(
 		t,
@@ -83,7 +84,7 @@ ses_validation_http :: proc(request: HTTP_Request) -> ([]u8, HTTP_Result) {
 			ses_validation.token = strings.clone(header.value, context.allocator)
 		}
 	}
-	return transmute([]u8)string(`{"MessageId":"m"}`), {status = 200, ok = true, transport_ok = true}
+	return transmute([]u8)string(`{"MessageId":"m"}`), {status = .OK, ok = true, transport_ok = true}
 }
 
 @(test)
@@ -178,7 +179,7 @@ ses_keeps_the_same_shared_sigv4_owner_with_its_service_scope :: proc(t: ^testing
 }
 
 SES_Hardening :: struct {
-	status: int,
+	status: async.HTTP_Status,
 	date:   string,
 }
 
@@ -193,7 +194,7 @@ ses_hardening_http :: proc(request: HTTP_Request) -> ([]u8, HTTP_Result) {
 			ses_hardening.date = strings.clone(header.value, context.allocator)
 		}
 	}
-	return transmute([]u8)string(`{"MessageId":"fixture-message"}`), {status = ses_hardening.status, ok = ses_hardening.status == 200, transport_ok = true}
+	return transmute([]u8)string(`{"MessageId":"fixture-message"}`), {status = ses_hardening.status, ok = ses_hardening.status == .OK, transport_ok = true}
 }
 
 @(test)
@@ -210,7 +211,7 @@ ses_signs_with_the_current_time_and_treats_every_answer_as_acknowledged :: proc(
 	testing.expect(t, before_ok)
 	delete(ses_hardening.date)
 	ses_hardening = {
-		status = 200,
+		status = .OK,
 	}
 	defer {
 		delete(ses_hardening.date)
@@ -241,7 +242,7 @@ ses_signs_with_the_current_time_and_treats_every_answer_as_acknowledged :: proc(
 			{429, .Rejected},
 			{503, .Rejected},
 		}) {
-		ses_hardening.status = item.status
+		ses_hardening.status = async.HTTP_Status(item.status)
 		testing.expect_value(t, ses_send(config, credentials, "subject", "body", fixed, ses_hardening_http), item.expected)
 	}
 }

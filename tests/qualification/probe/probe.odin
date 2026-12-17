@@ -6,6 +6,7 @@ import "core:crypto/sha2"
 import "core:fmt"
 import "core:strings"
 import "core:time"
+import "shared:async"
 
 PAYLOAD_PREFIX :: "odin-aws-qualification:"
 Probe_Executors :: struct {
@@ -26,14 +27,14 @@ ses_capture :: proc(request: aws.HTTP_Request) -> ([]u8, aws.HTTP_Result) {
 	endpoint := fmt.aprintf("https://email.%s.amazonaws.com/v2/email/outbound-emails", capture.region)
 	defer delete(endpoint)
 	if capture.called ||
-	   request.method != "POST" ||
+	   request.method != .POST ||
 	   request.url != endpoint ||
 	   request.ca_file != "" ||
 	   request.allow_http ||
 	   request.upload_file != nil ||
 	   request.upload_size != 0 ||
 	   len(request.body) > 4096 {
-		return nil, {error = {kind = .Invalid_Config, write_effect = .Not_Sent}}
+		return nil, {error = surf.http_failure(async.HTTP_Error.Invalid_Config, .Configuration, .Not_Sent)}
 	}
 	capture.called = true
 	forward := request
@@ -84,7 +85,7 @@ ses_probe :: proc(
 	if capture.called {
 		result.ses_effect = effect_of_transport(capture.result)
 	}
-	result.mutation_status = capture.result.status
+	result.mutation_status = int(capture.result.status)
 	result.ok = result.ses_kind == .None
 	if !result.ok {
 		result.reason = .SES_Failed
@@ -115,7 +116,7 @@ object_read :: proc(
 	body, error = aws.s3_get(config, credentials, key, 1024, http_execute = observed_get)
 	defer delete(body)
 	result.s3_kind = error
-	result.read_status, result.read_error_code = capture.status, capture.code
+	result.read_status, result.read_error_code = int(capture.status), capture.code
 	// A missing bucket is not evidence that the selected owned object is absent.
 	if capture.code == .NoSuchBucket {
 		result.reason = .Read_Failed
@@ -149,7 +150,7 @@ object_read :: proc(
 }
 
 effect_of_transport :: proc(value: aws.HTTP_Result) -> surf.HTTP_Write_Effect {
-	if value.status != 0 {
+	if value.status != .None {
 		return .Response_Received
 	}
 
@@ -157,14 +158,7 @@ effect_of_transport :: proc(value: aws.HTTP_Result) -> surf.HTTP_Write_Effect {
 }
 
 effect_of :: proc(value: aws.S3_Result) -> surf.HTTP_Write_Effect {
-	switch value.effect {
-	case .Not_Sent:
-		return .Not_Sent
-	case .Response_Received:
-		return .Response_Received
-	case .Unknown:
-	}
-	return .Unknown
+	return value.effect
 }
 
 object_put :: proc(
@@ -190,18 +184,18 @@ object_put :: proc(
 		outcome = aws.s3_put(config, credentials, key, transmute([]u8)expected, "text/plain", http_execute = executors.write)
 	}
 	effect := effect_of(outcome)
-	if outcome.error != .None || outcome.status < 200 || outcome.status > 299 {
+	if outcome.error != .None || int(outcome.status) < 200 || int(outcome.status) > 299 {
 		return {
 			reason = .Put_Failed,
 			put_effect = effect,
-			mutation_status = outcome.status,
+			mutation_status = int(outcome.status),
 			delete_effect = .Not_Sent,
 			ses_effect = .Not_Sent,
 		}
 	}
 	after := object_read(config, credentials, key, expected, executors)
 	after.put_effect = .Response_Received
-	after.mutation_status = outcome.status
+	after.mutation_status = int(outcome.status)
 	if after.ok && after.object != .Owned {
 		after.ok = false
 		after.reason = .Response_Mismatch
@@ -232,18 +226,18 @@ object_delete :: proc(
 		outcome = aws.s3_delete(config, credentials, key, http_execute = executors.write)
 	}
 	effect := effect_of(outcome)
-	if outcome.error != .None || outcome.status < 200 || outcome.status > 299 {
+	if outcome.error != .None || int(outcome.status) < 200 || int(outcome.status) > 299 {
 		return {
 			reason = .Delete_Failed,
 			delete_effect = effect,
-			mutation_status = outcome.status,
+			mutation_status = int(outcome.status),
 			put_effect = .Not_Sent,
 			ses_effect = .Not_Sent,
 		}
 	}
 	after := object_read(config, credentials, key, expected, executors)
 	after.delete_effect = .Response_Received
-	after.mutation_status = outcome.status
+	after.mutation_status = int(outcome.status)
 	if after.ok && after.object != .Absent {
 		after.ok = false
 		after.reason = .Response_Mismatch

@@ -4,6 +4,7 @@ import aws "shared:aws"
 import "core:encoding/json"
 import "core:strings"
 import "core:testing"
+import "shared:async"
 
 @(test)
 credential_denial_probe_accepts_only_scratch_namespace_and_explicit_live_opt_in :: proc(t: ^testing.T) {
@@ -34,7 +35,7 @@ credential_denial_probe_never_confuses_failure_classes_or_echoes_resource_data :
 			{0, 1, .Unavailable, false},
 			{403, 2, .Rejected, false},
 		}) {
-		result := result_of({status = fixture.status, calls = fixture.calls}, fixture.error)
+		result := result_of({status = async.HTTP_Status(fixture.status), calls = fixture.calls}, fixture.error)
 		testing.expect_value(t, result.http_denied, fixture.denied)
 		data, error := json.marshal(result, {use_enum_names = true})
 		assert(error == nil)

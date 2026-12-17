@@ -93,7 +93,7 @@ credential_test_http :: proc(request: HTTP_Request) -> ([]u8, HTTP_Result) {
 	   len(request.body) != 0 ||
 	   !credential_metadata_url_permitted(request.url) {
 		state.rejected = request.url
-		return nil, {ok = false, status = 400}
+		return nil, {ok = false, status = .Bad_Request}
 	}
 	_ = request.headers
 	if state.block {
@@ -108,23 +108,23 @@ credential_test_http :: proc(request: HTTP_Request) -> ([]u8, HTTP_Result) {
 		sync.mutex_unlock(&state.mutex)
 	}
 	if state.fail && state.calls > 1 {
-		return nil, {ok = false, status = 503}
+		return nil, {ok = false, status = .Service_Unavailable}
 	}
 	if state.ec2 {
-		if request.method == "PUT" && request.url == "http://169.254.169.254/latest/api/token" {
-			return transmute([]u8)string("imds-token"), {ok = true, status = 200}
+		if request.method == .PUT && request.url == "http://169.254.169.254/latest/api/token" {
+			return transmute([]u8)string("imds-token"), {ok = true, status = .OK}
 		}
 
-		if request.method == "GET" && request.url == "http://169.254.169.254/latest/meta-data/iam/security-credentials/" {
+		if request.method == .GET && request.url == "http://169.254.169.254/latest/meta-data/iam/security-credentials/" {
 			role := state.role if state.role != "" else "fixture-role\n"
-			return transmute([]u8)role, {ok = true, status = 200}
+			return transmute([]u8)role, {ok = true, status = .OK}
 		}
 
-		if request.method != "GET" || request.url != "http://169.254.169.254/latest/meta-data/iam/security-credentials/fixture-role" {
+		if request.method != .GET || request.url != "http://169.254.169.254/latest/meta-data/iam/security-credentials/fixture-role" {
 			state.rejected = request.url
 			return nil, {ok = false}
 		}
-	} else if request.method != "GET" || request.url != "http://169.254.170.2/v2/credentials/fixture" {
+	} else if request.method != .GET || request.url != "http://169.254.170.2/v2/credentials/fixture" {
 		state.rejected = request.url
 		return nil, {ok = false}
 	}
@@ -134,7 +134,7 @@ credential_test_http :: proc(request: HTTP_Request) -> ([]u8, HTTP_Result) {
 	} else if state.next_body != "" && !state.ec2 && state.calls > 1 {
 		payload = state.next_body
 	}
-	return transmute([]u8)payload, {ok = true, status = 200}
+	return transmute([]u8)payload, {ok = true, status = .OK}
 }
 
 credential_test_cache_state: ^Credential_Cache
@@ -942,21 +942,21 @@ credential_scratch_holds_the_largest_resolution :: proc(t: ^testing.T) {
 	copying :: proc(request: HTTP_Request) -> ([]u8, HTTP_Result) {
 		reply := ""
 		switch {
-		case request.method == "PUT" && request.url == "http://169.254.169.254/latest/api/token":
+		case request.method == .PUT && request.url == "http://169.254.169.254/latest/api/token":
 			reply = "imds-token"
-		case request.method == "GET" && request.url == "http://169.254.169.254/latest/meta-data/iam/security-credentials/":
+		case request.method == .GET && request.url == "http://169.254.169.254/latest/meta-data/iam/security-credentials/":
 			reply = credential_test_scratch_role
-		case request.method == "GET" &&
+		case request.method == .GET &&
 		     request.url == "http://169.254.169.254/latest/meta-data/iam/security-credentials/fixture-role":
 			reply = credential_test_scratch_document
 		case:
-			return nil, {ok = false, status = 404}
+			return nil, {ok = false, status = .Not_Found}
 		}
 		copied, copy_error := strings.clone(reply, context.temp_allocator)
 		if copy_error != nil {
 			return nil, {ok = false}
 		}
-		return transmute([]u8)copied, {ok = true, status = 200}
+		return transmute([]u8)copied, {ok = true, status = .OK}
 	}
 
 	saved := credential_test_env_push()
@@ -1456,7 +1456,7 @@ metadata_text_is_printable_before_it_reaches_a_url_or_header :: proc(t: ^testing
 	// An IMDS token with a control character never becomes a header.
 	bad_token :: proc(request: HTTP_Request) -> ([]u8, HTTP_Result) {
 		sync.atomic_add(&credential_test_bad_token_calls, 1)
-		return transmute([]u8)string("imds\ttoken"), {ok = true, status = 200}
+		return transmute([]u8)string("imds\ttoken"), {ok = true, status = .OK}
 	}
 	sync.atomic_store(&credential_test_bad_token_calls, 0)
 	_, ok := aws_credentials_with_http(bad_token)

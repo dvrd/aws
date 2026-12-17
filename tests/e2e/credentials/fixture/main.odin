@@ -1,5 +1,6 @@
 package main
 
+import "core:net"
 import "core:fmt"
 import "core:mem"
 import "core:os"
@@ -22,24 +23,24 @@ metadata :: proc(request: aws.HTTP_Request) -> ([]u8, aws.HTTP_Result) {
 	if mode == "imds" {
 		switch step {
 		case 0:
-			assert(request.method == "PUT" && request.url == "http://169.254.169.254/latest/api/token")
+			assert(request.method == .PUT && request.url == "http://169.254.169.254/latest/api/token")
 			assert(
 				len(request.headers) == 1 &&
 				request.headers[0].name == "X-aws-ec2-metadata-token-ttl-seconds" &&
 				request.headers[0].value == "60",
 			)
-			return transmute([]u8)string("fixture-token"), {status = 200, ok = true, transport_ok = true}
+			return transmute([]u8)string("fixture-token"), {status = .OK, ok = true, transport_ok = true}
 		case 1:
-			assert(request.method == "GET" && request.url == "http://169.254.169.254/latest/meta-data/iam/security-credentials/")
+			assert(request.method == .GET && request.url == "http://169.254.169.254/latest/meta-data/iam/security-credentials/")
 			assert(
 				len(request.headers) == 1 &&
 				request.headers[0].name == "X-aws-ec2-metadata-token" &&
 				request.headers[0].value == "fixture-token",
 			)
-			return transmute([]u8)string("fixture-role\n"), {status = 200, ok = true, transport_ok = true}
+			return transmute([]u8)string("fixture-role\n"), {status = .OK, ok = true, transport_ok = true}
 		case 2:
 			assert(
-				request.method == "GET" &&
+				request.method == .GET &&
 				request.url == "http://169.254.169.254/latest/meta-data/iam/security-credentials/fixture-role",
 			)
 			assert(
@@ -51,24 +52,24 @@ metadata :: proc(request: aws.HTTP_Request) -> ([]u8, aws.HTTP_Result) {
 			panic("unexpected metadata request")
 		}
 	} else {
-		assert(request.method == "GET" && request.url == "http://169.254.170.2/v2/credentials/fixture" && len(request.headers) == 0)
+		assert(request.method == .GET && request.url == "http://169.254.170.2/v2/credentials/fixture" && len(request.headers) == 0)
 	}
 	if mode == "transport-failure" {
-		return nil, {status = 503, error = {kind = .IO_Failed, phase = .Read, write_effect = .Unknown}}
+		return nil, {status = .Service_Unavailable, error = surf.http_failure(net.TCP_Recv_Error.Connection_Closed, .Read)}
 	}
 	if mode == "malformed" {
-		return transmute([]u8)string("{bad"), {status = 200, ok = true, transport_ok = true}
+		return transmute([]u8)string("{bad"), {status = .OK, ok = true, transport_ok = true}
 	}
 	if mode == "invalid-credentials" {
 		return transmute([]u8)string(`{"AccessKeyId":"bad\nkey","SecretAccessKey":"secret","Token":"token"}`), {
-			status = 200,
+			status = .OK,
 			ok = true,
 			transport_ok = true,
 		}
 	}
 	return transmute([]u8)string(
 		`{"Code":"Success","AccessKeyId":"fixture-key","SecretAccessKey":"fixture-secret","Token":"fixture-session","Expiration":"2099-01-01T00:00:00Z"}`,
-	), {status = 200, ok = true, transport_ok = true}
+	), {status = .OK, ok = true, transport_ok = true}
 }
 
 main :: proc() {

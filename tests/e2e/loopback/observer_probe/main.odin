@@ -12,7 +12,7 @@ main :: proc() {
 	// The same production executor s3_get uses, against a peer that closes during TLS.
 	body, result := observed_get(
 		{
-			method              = "GET",
+			method              = .GET,
 			url                 = os.args[1],
 			timeout_ms          = 1000,
 			response_bytes_max  = 1024,
@@ -20,7 +20,7 @@ main :: proc() {
 		},
 	)
 	defer delete(body)
-	assert(result.status == 0 && result.error.kind != .None && capture.calls == 1 && capture.code == .None)
+	assert(result.status == .None && result.error.cause != nil && capture.calls == 1 && capture.code == .None)
 	data, encoded := json.marshal(capture.calls)
 	assert(encoded == nil)
 	defer delete(data)

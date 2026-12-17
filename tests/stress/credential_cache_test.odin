@@ -45,7 +45,7 @@ credential_stress_http :: proc(request: HTTP_Request) -> ([]u8, HTTP_Result) {
 		minute,
 		second,
 	)
-	return transmute([]u8)body, {ok = true, status = 200, transport_ok = true}
+	return transmute([]u8)body, {ok = true, status = .OK, transport_ok = true}
 }
 
 credential_stress_reader :: proc(data: rawptr) {

@@ -4,6 +4,7 @@ import "core:crypto/hash"
 import "core:crypto/hmac"
 import "core:mem"
 import "core:strings"
+import "shared:async"
 
 // The SHA-256 of an empty payload, as SigV4 writes it.
 @(private)
@@ -20,10 +21,11 @@ Sigv4_Header :: struct {
 // payload, or "UNSIGNED-PAYLOAD".
 @(private)
 Sigv4_Input :: struct {
-	service, region, method, path, query: string,
-	headers:                              []Sigv4_Header,
-	payload_hash:                         string,
-	stamp:                                string, // YYYYMMDDTHHMMSSZ
+	service, region, path, query: string,
+	method:                       async.HTTP_Method,
+	headers:                      []Sigv4_Header,
+	payload_hash:                 string,
+	stamp:                        string, // YYYYMMDDTHHMMSSZ
 }
 
 // Writes the 64-character lower-case hex signature, streaming the canonical request into
@@ -39,9 +41,11 @@ sigv4_sign :: proc(secret: string, input: Sigv4_Input, signature: ^[64]u8) {
 		assert(input.headers[i - 1].name < input.headers[i].name, "SigV4 headers must be sorted by name")
 	}
 
+	// .Unknown has no text, so it would sign a request nobody can send.
+	assert(input.method != .Unknown)
 	hasher: hash.Context
 	hash.init(&hasher, .SHA256)
-	sigv4_update(&hasher, input.method, "\n", input.path, "\n", input.query, "\n")
+	sigv4_update(&hasher, async.http_method_text(input.method), "\n", input.path, "\n", input.query, "\n")
 	for header in input.headers {
 		sigv4_update(&hasher, header.name, ":", header.value, "\n")
 	}

@@ -6,6 +6,8 @@ import "core:fmt"
 import "core:os"
 import "core:strings"
 import "core:time"
+import "shared:async"
+import "shared:surf"
 
 Reason :: enum {
 	None,
@@ -22,7 +24,8 @@ Result :: struct {
 	s3_kind:                            aws.S3_Error,
 }
 Capture :: struct {
-	status, calls: int,
+	status: async.HTTP_Status,
+	calls:  int,
 }
 
 hex_id :: proc(value: string) -> bool {
@@ -71,7 +74,7 @@ capture_get :: proc(request: aws.HTTP_Request) -> ([]u8, aws.HTTP_Result) {
 	capture := cast(^Capture)context.user_ptr
 	assert(capture != nil)
 	if capture.calls != 0 {
-		return nil, {error = {kind = .Invalid_Config, phase = .Configuration, write_effect = .Not_Sent}}
+		return nil, {error = surf.http_failure(async.HTTP_Error.Invalid_Config, .Configuration, .Not_Sent)}
 	}
 	capture.calls += 1
 	forward := request
@@ -83,15 +86,15 @@ capture_get :: proc(request: aws.HTTP_Request) -> ([]u8, aws.HTTP_Result) {
 result_of :: proc(capture: Capture, error: aws.S3_Error) -> Result {
 	result := Result {
 		schema                = 1,
-		http_status           = capture.status,
+		http_status           = int(capture.status),
 		native_executor_calls = capture.calls,
 		s3_kind               = error,
 	}
 
-	if capture.status == 403 && capture.calls == 1 && error == .Rejected {
+	if capture.status == .Forbidden && capture.calls == 1 && error == .Rejected {
 		result.http_denied = true
 	} else {
-		result.reason = .Transport_Failed if capture.status == 0 else .Unexpected_Response
+		result.reason = .Transport_Failed if capture.status == .None else .Unexpected_Response
 	}
 
 	return result

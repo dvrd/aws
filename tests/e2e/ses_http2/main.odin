@@ -106,7 +106,7 @@ handle :: proc(r: ^async.Server_Request, w: ^async.Server_Response, user: rawptr
 	}
 	seen.requests += 1
 	request_check(r)
-	status := 400 if current == .Rejected else 200
+	status := async.HTTP_Status.Bad_Request if current == .Rejected else .OK
 	headers := []async.HTTP_Header{{name = "content-type", value = "application/json"}}
 	if async.response_text(w, status, answers[current], headers) != nil {
 		seen.failure = "answer not sent"
@@ -116,13 +116,13 @@ handle :: proc(r: ^async.Server_Request, w: ^async.Server_Response, user: rawptr
 
 // Records whether the request is the signed SES send the probe made, over HTTP/2.
 request_check :: proc(r: ^async.Server_Request) {
-	seen.http2 = async.request_protocol(r) == .H2
+	seen.http2 = async.request_protocol(r) == .HTTP2
 	content_type, _ := async.request_header(r, "content-type")
 	authorization, has_authorization := async.request_header(r, "authorization")
 	_, has_date := async.request_header(r, "x-amz-date")
 	token, _ := async.request_header(r, "x-amz-security-token")
 	seen.signed =
-		async.request_method(r) == "POST" &&
+		async.request_method(r) == .POST &&
 		async.request_path(r) == SES_PATH &&
 		content_type == "application/json" &&
 		has_authorization &&
@@ -175,7 +175,7 @@ site_resume :: proc(data: rawptr) -> async.Resume_Result {
 		config := async.Server_Config {
 			endpoint  = {net.IP4_Loopback, 0},
 			tls       = async.Accept_TLS_Config{certificates = site.certificates[:]},
-			protocols = {.H2},
+			protocols = {.HTTP2},
 		}
 		site.error = async.server_begin(&site.server, &site.task, config, handle, site)
 		sync.post(&site.ready)

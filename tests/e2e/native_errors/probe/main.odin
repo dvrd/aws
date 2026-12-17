@@ -7,6 +7,7 @@ import "core:os"
 import "core:strconv"
 import "core:strings"
 import "core:time"
+import "shared:async"
 
 main :: proc() {
 	if len(os.args) != 6 || !strings.has_prefix(os.args[1], "https://127.0.0.1:") {
@@ -59,15 +60,15 @@ main :: proc() {
 	}
 
 	expected_ok := status >= 200 && status < 300
-	passed := result.status == int(status) && (result.error == .None) == expected_ok
+	passed := int(result.status) == int(status) && (result.error == .None) == expected_ok
 
 	if os.args[5] == "response" {
-		passed = passed && result.status != 0 && result.error == aws.s3_status_error(int(status))
+		passed = passed && result.status != .None && result.error == aws.s3_status_error(async.HTTP_Status(status))
 	} else if os.args[5] == "trust-failure" {
 		passed =
 			passed &&
 			status == 0 &&
-			result.status == 0 &&
+			result.status == .None &&
 			result.error == .Rejected &&
 			result.effect == .Not_Sent
 	} else {
@@ -78,7 +79,7 @@ main :: proc() {
 	observation := struct {
 		passed, ok, transport_ok: bool,
 		status:                   int,
-	}{passed, result.error == .None, result.status != 0, result.status}
+	}{passed, result.error == .None, result.status != .None, int(result.status)}
 	data, error := json.marshal(observation)
 	assert(error == nil)
 	defer delete(data)

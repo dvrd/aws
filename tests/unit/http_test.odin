@@ -2,6 +2,7 @@ package aws
 
 import network_client "shared:surf"
 import "core:testing"
+import "shared:async"
 
 // Unit tests of src/http.odin: the default executor and header fields.
 
@@ -10,61 +11,70 @@ import "core:testing"
 http_execute_default_refuses_before_dialing :: proc(t: ^testing.T) {
 	cases := []struct {
 		request: HTTP_Request,
-		kind:    network_client.HTTP_Error_Kind,
+		cause:   async.HTTP_Error,
 	} {
-		{{method = "GET", url = "http://127.0.0.1:9/", timeout_ms = 1000}, .Insecure_URL},
-		{{method = "GET", url = "ftp://127.0.0.1/", timeout_ms = 1000}, .Invalid_URL},
-		{{method = "G ET", url = "https://127.0.0.1:9/", timeout_ms = 1000}, .Invalid_Method},
-		{{method = "BREW", url = "https://127.0.0.1:9/", timeout_ms = 1000}, .Invalid_Method},
-		{{method = "GET", url = "https://127.0.0.1:9/", timeout_ms = 0}, .Invalid_Config},
-		{{method = "GET", url = "https://127.0.0.1:9/", timeout_ms = 120001}, .Invalid_Config},
-		{{method = "PUT", url = "https://127.0.0.1:9/", timeout_ms = 1000, upload_size = -1}, .Invalid_Config},
-		{{method = "GET", url = "https://127.0.0.1:9/", timeout_ms = 1000, headers = {{name = "X-A", value = "1\r\n"}}}, .Invalid_Header},
-		{{method = "GET", url = "https://127.0.0.1:9/", timeout_ms = 1000, headers = {{name = "X A", value = "1"}}}, .Invalid_Header},
+		{{method = .GET, url = "http://127.0.0.1:9/", timeout_ms = 1000}, .Insecure_URL},
+		{{method = .GET, url = "ftp://127.0.0.1/", timeout_ms = 1000}, .Invalid_URL},
+		{{method = .CONNECT, url = "https://127.0.0.1:9/", timeout_ms = 1000}, .Invalid_Method},
+		{{method = .TRACE, url = "https://127.0.0.1:9/", timeout_ms = 1000}, .Invalid_Method},
+		{{method = .Unknown, url = "https://127.0.0.1:9/", timeout_ms = 1000}, .Invalid_Method},
+		{{method = .GET, url = "https://127.0.0.1:9/", timeout_ms = 0}, .Invalid_Config},
+		{{method = .GET, url = "https://127.0.0.1:9/", timeout_ms = 120001}, .Invalid_Config},
+		{{method = .PUT, url = "https://127.0.0.1:9/", timeout_ms = 1000, upload_size = -1}, .Invalid_Config},
+		{
+			{method = .PUT, url = "https://127.0.0.1:9/", timeout_ms = 1000, trailers = {{name = "X-A", value = "1"}}},
+			.Invalid_Trailer,
+		},
+		{{method = .GET, url = "https://127.0.0.1:9/", timeout_ms = 1000, headers = {{name = "X-A", value = "1\r\n"}}}, .Invalid_Header},
+		{{method = .GET, url = "https://127.0.0.1:9/", timeout_ms = 1000, headers = {{name = "X A", value = "1"}}}, .Invalid_Header},
 	}
 
 	for c in cases {
 		data, result := http_execute_default(c.request)
 		testing.expect(t, data == nil)
-		testing.expect_value(t, result.error.kind, c.kind)
+		testing.expect(t, network_client.error_cause(result.error) == c.cause)
 		testing.expect_value(t, result.error.phase, network_client.HTTP_Phase.Configuration)
 		testing.expect_value(t, result.error.write_effect, network_client.HTTP_Write_Effect.Not_Sent)
-		testing.expect(t, !result.ok && !result.transport_ok && result.status == 0)
+		testing.expect(t, !result.ok && !result.transport_ok && result.status == .None)
 	}
 
 	_, missing := http_execute_default(
-		{method = "GET", url = "https://127.0.0.1:9/", timeout_ms = 1000, ca_file = "/nonexistent/aws-ca.pem"},
+		{method = .GET, url = "https://127.0.0.1:9/", timeout_ms = 1000, ca_file = "/nonexistent/aws-ca.pem"},
 	)
-	testing.expect_value(t, missing.error.kind, network_client.HTTP_Error_Kind.TLS_Failed)
+	testing.expect(
+		t,
+		network_client.error_cause(missing.error) == async.TLS_General_Error.Invalid_Trust_Roots,
+	)
 	testing.expect_value(t, missing.error.phase, network_client.HTTP_Phase.TLS)
 	testing.expect_value(t, missing.error.write_effect, network_client.HTTP_Write_Effect.Not_Sent)
 }
 
-// A colon, surrounding spaces and an empty value reach the transport unchanged.
-// An empty value used to be suppressed.
+// A colon, surrounding spaces and an empty value are valid, and a line break is not.
 @(test)
-http_header_values_reach_the_transport_unchanged :: proc(t: ^testing.T) {
+http_header_values_are_accepted_as_given :: proc(t: ^testing.T) {
 	headers := []HTTP_Header {
 		{name = "X-Trace", value = "a:b:c"},
 		{name = "X-Pad", value = "  a b \t"},
 		{name = "X-Empty", value = ""},
 	}
-	fields, error := http_headers_wire(headers)
-	testing.expect(t, error.kind == .None)
-	testing.expect_value(t, len(fields), 3)
-	for header, i in headers {
-		testing.expect_value(t, fields[i].name, header.name)
-		testing.expect_value(t, fields[i].value, header.value)
-	}
+	testing.expect(t, http_headers_validate(headers).cause == nil)
+	headers[2].value = "a\nb"
+	testing.expect(
+		t,
+		network_client.error_cause(http_headers_validate(headers)) == async.HTTP_Error.Invalid_Header,
+	)
 }
 
 @(test)
-http_methods_are_the_seven_tokens :: proc(t: ^testing.T) {
-	for token in ([]string{"GET", "POST", "PATCH", "HEAD", "PUT", "DELETE", "OPTIONS"}) {
-		_, known := http_method(token)
-		testing.expect(t, known, token)
+http_requests_allow_the_methods_aws_answers :: proc(t: ^testing.T) {
+	for method in async.HTTP_Method {
+		request := HTTP_Request {
+			method     = method,
+			url        = "https://127.0.0.1:9/",
+			timeout_ms = 1000,
+		}
+		refused := network_client.error_cause(http_request_validate(request)) == async.HTTP_Error.Invalid_Method
+		allowed := bit_set[async.HTTP_Method]{.GET, .HEAD, .PUT, .POST, .PATCH, .DELETE, .OPTIONS}
+		testing.expect_value(t, refused, method not_in allowed)
 	}
-
-	_, known := http_method("get")
-	testing.expect(t, !known, "methods are case-sensitive")
 }

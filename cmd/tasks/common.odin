@@ -165,6 +165,10 @@ sanitizer_clang_choose :: proc(
 	return "", false, fmt.aprintf("need clang %s: install llvm@%s or set ODIN_CLANG_PATH", backend_major, backend_major)
 }
 
+file_exists :: proc(path: string) -> bool {
+	return os.is_file(path)
+}
+
 sanitizer_clang_select :: proc() -> (ok: bool) {
 	explicit, _ := os.lookup_env("ODIN_CLANG_PATH", context.allocator)
 	report, report_code := output({compiler(), "report"})
@@ -183,7 +187,7 @@ sanitizer_clang_select :: proc() -> (ok: bool) {
 	}
 	version, version_code := output({"clang", "--version"})
 	system_major := clang_major(version) if version_code == 0 else ""
-	path, chosen, message := sanitizer_clang_choose(explicit, major, system_major, candidates, os.is_file)
+	path, chosen, message := sanitizer_clang_choose(explicit, major, system_major, candidates, file_exists)
 	if !chosen {
 		fail("%s", message)
 		return false

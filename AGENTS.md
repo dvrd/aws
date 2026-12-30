@@ -1,6 +1,6 @@
 # Working on aws
 
-`aws` is an Odin library, imported as `shared:aws`, that signs and sends S3 and SES requests and resolves AWS credentials. `README.md` lists what it offers, and `src/doc.odin` holds the API contracts (`odin doc src`). Every task is a command of `cmd/tasks`, an Odin program that `task` builds to `build/tasks`.
+`aws` is an Odin library, imported as `shared:aws`, that signs and sends S3 and SES requests and resolves AWS credentials. `README.md` lists what it offers, and `docs/api.md` holds the API contracts. Every task is a command of `cmd/tasks`, an Odin program that `task` builds to `build/tasks`.
 
 ## Prerequisites
 
@@ -65,7 +65,11 @@ Run `task --list` for the current set.
 - `tests/qualification/`: the probes used against real AWS, and their own tests.
 - `tests/support/<name>/`: helpers compiled into every suite of that package.
 
-Every behavior change needs a test. When a documented limit changes, update `src/doc.odin`, `README.md` and `tests/unit/doc_test.odin` together.
+Every behavior change needs a test. When a documented limit changes, update `docs/api.md`, `README.md` and `documented_limits_are_the_real_ones` (`tests/unit/s3_test.odin`) together.
+
+## Comments
+
+Write no comments, of any kind, in the code, the build files or the workflows. Names, structure and assertions explain the code, and a commit message carries the why.
 
 ## Commits and releases
 

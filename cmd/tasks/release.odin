@@ -4,16 +4,6 @@ import "core:fmt"
 import "core:strconv"
 import "core:strings"
 
-// Semantic versions from Conventional Commits. The version follows from the commit
-// subjects since the last vX.Y.Z tag:
-//
-//   type!: or a "BREAKING CHANGE:" footer   major
-//   feat: or feat(scope):                   minor
-//   anything else                           patch
-//
-// Before v1 a breaking change bumps the minor version. .github/workflows/release.yml
-// applies the same rules when develop merges into main; v1.0.0 is cut by changing
-// the rule in both places.
 Version :: struct {
 	major, minor, patch: int,
 }
@@ -24,7 +14,6 @@ Bump :: enum {
 	Major,
 }
 
-// vX.Y.Z with no leading zeros and nothing after.
 version_parse :: proc(tag: string) -> (version: Version, ok: bool) {
 	if !strings.has_prefix(tag, "v") {
 		return {}, false
@@ -58,10 +47,6 @@ version_less :: proc(a, b: Version) -> bool {
 	return a.patch < b.patch
 }
 
-// The type of a Conventional Commit subject, and whether it is marked breaking:
-// "feat(scope)!: text" is ("feat", true).
-// The header ends at the first colon outside the scope, so "feat(api:v2): x" has
-// the scope "api:v2", as in .github/workflows/release.yml.
 subject_type :: proc(subject: string) -> (type: string, breaking: bool, ok: bool) {
 	colon, depth := -1, 0
 	for character, index in subject {
@@ -135,7 +120,6 @@ version_next :: proc(version: Version, bump: Bump) -> Version {
 	return version
 }
 
-// The bump a release applies. Before v1 a breaking change is held to minor.
 release_bump :: proc(latest: Version, bump: Bump) -> Bump {
 	if latest.major > 0 {
 		return bump
@@ -144,10 +128,10 @@ release_bump :: proc(latest: Version, bump: Bump) -> Bump {
 }
 
 Plan :: struct {
-	previous: string, // "" before the first release
+	previous: string,
 	next:     string,
-	bump:     Bump, // what the commits ask for
-	applied:  Bump, // what the release applies
+	bump:     Bump,
+	applied:  Bump,
 	latest:   Version,
 	subjects: []string,
 }
@@ -185,7 +169,6 @@ release_plan :: proc() -> (plan: Plan, ok: bool) {
 	return plan, true
 }
 
-// Prints the plan. False when there is nothing to release.
 plan_print :: proc(plan: Plan) -> bool {
 	if len(plan.subjects) == 0 {
 		fmt.printf("%s is the current release; nothing has been committed since.\n", plan.previous)

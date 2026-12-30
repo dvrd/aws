@@ -117,7 +117,6 @@ object_read :: proc(
 	defer delete(body)
 	result.s3_kind = error
 	result.read_status, result.read_error_code = int(capture.status), capture.code
-	// A missing bucket is not evidence that the selected owned object is absent.
 	if capture.code == .NoSuchBucket {
 		result.reason = .Read_Failed
 		return result

@@ -22,8 +22,6 @@ CREDENTIAL_FIXTURES :: []string {
 	"invalid-credentials",
 }
 
-// Runs the credential resolver fixture once per source, each time with nothing in
-// the environment but that source. Synthetic files, environment and fake HTTP only.
 credentials_command :: proc(arguments: []string) -> int {
 	only := ""
 	for index := 0; index < len(arguments); index += 1 {
@@ -101,7 +99,6 @@ credentials_command :: proc(arguments: []string) -> int {
 			fmt.aprintf("AWS_SHARED_CREDENTIALS_FILE=%s/absent", work),
 			"AWS_EC2_METADATA_DISABLED=false",
 		)
-		// A later assignment of the same name wins in the fixture's environment.
 		switch mode {
 		case "environment":
 			append(

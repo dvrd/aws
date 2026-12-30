@@ -15,11 +15,8 @@ import "core:strings"
 import "core:sync"
 import "core:testing"
 import "core:time"
-// Unit tests of src/s3.odin: signing, the request builders, the blocking
-// calls through injected executors, endpoints, keys and the observer.
 @(test)
 sigv4_matches_independent_fixture :: proc(t: ^testing.T) {
-	// Expected signature independently calculated with Python hashlib/hmac.
 	empty :: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
 	canonical :=
 		"GET\n/test.txt\n\nhost:examplebucket.s3.amazonaws.com\nrange:bytes=0-9\n" +
@@ -204,8 +201,6 @@ s3_at_operations_emit_deterministic_signed_wire_and_preserve_outcomes :: proc(t:
 	fixture.signature = "703c365c9e031e61271a08e36dc622e00f12493b12901d9cf725e8f7f01f942b"
 	result = s3_delete(config, credentials, "a b/c+d", now, s3_exact_http)
 	testing.expect(t, result.error == .None && result.status == .No_Content && fixture.calls == 2)
-	// HEAD goes through the generic signing seam; there is no blocking HEAD call. The
-	// callback is the whole executor, so no socket is opened.
 	fixture.method = .HEAD
 	fixture.signature = "fdd51dae18ee3b7b2f9a6fe56ccec529798be849c3d8f94093884fec89aaf4d2"
 	result = s3_object_request_at(config, credentials, .HEAD, "a b/c+d", nil, "", now, http_execute = s3_exact_http)
@@ -225,7 +220,6 @@ s3_at_operations_emit_deterministic_signed_wire_and_preserve_outcomes :: proc(t:
 	testing.expect(t, result.error == .None && fixture.calls == 4)
 	result = s3_put(config, {}, "a b/c+d", nil, "", now, s3_exact_http)
 	testing.expect(t, result.error != .None && fixture.calls == 4)
-	// Consumers store these procedures in variables of these exact types: keep the parameters.
 	put: proc(
 		_: S3_Config,
 		_: AWS_Credentials,
@@ -284,7 +278,6 @@ s3_exact_presign_time_and_global_endpoint_fixture :: proc(t: ^testing.T) {
 	}
 }
 
-// Expected signatures independently calculated with Python hashlib/hmac.
 @(test)
 s3_request_builders_sign_without_sending :: proc(t: ^testing.T) {
 	credentials := AWS_Credentials{"fixture-key", "fixture-secret", "fixture-token"}
@@ -354,7 +347,6 @@ s3_request_builders_reject_invalid_input :: proc(t: ^testing.T) {
 sigv4_long_secrets_match_independent_fixtures :: proc(t: ^testing.T) {
 	scope :: "20130524/us-east-1/s3/aws4_request"
 	stamp :: "20130524T000000Z"
-	// 60 bytes fills one HMAC block with the AWS4 prefix; 61 is the first hashed key.
 	block := strings.repeat("s", 61, context.temp_allocator)
 	testing.expect_value(
 		t,
@@ -393,7 +385,6 @@ sigv4_leaves_no_secret_in_the_temporary_allocator :: proc(t: ^testing.T) {
 	testing.expect(t, !bytes.contains(backing[:], transmute([]u8)long[:20]))
 }
 
-// The inputs of the OpenSSL fixtures in cmd/tasks/signatures.odin.
 S3_REQUEST_FIXTURE_CREDENTIALS :: AWS_Credentials{
 	"AKIAIOSFODNN7EXAMPLE",
 	"wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
@@ -407,7 +398,6 @@ S3_REQUEST_FIXTURE_CONFIG :: S3_Config {
 
 S3_REQUEST_FIXTURE_KEY :: "a b/c+d"
 
-// What a blocking call handed to its executor. Written under aws_test_http_mutex.
 S3_Sent :: struct {
 	method:                      async.HTTP_Method,
 	url, authorization, ca_file: string,
@@ -440,7 +430,6 @@ s3_sent_get :: proc(request: HTTP_Request) -> ([]u8, HTTP_Result) {
 
 @(test)
 s3_request_builders_sign_exactly_what_the_blocking_calls_send :: proc(t: ^testing.T) {
-	// The blocking calls report to the process-wide observer, which other tests count.
 	sync.mutex_lock(&aws_test_http_mutex)
 	defer sync.mutex_unlock(&aws_test_http_mutex)
 	context.allocator = context.temp_allocator
@@ -486,7 +475,6 @@ s3_request_builders_sign_exactly_what_the_blocking_calls_send :: proc(t: ^testin
 
 @(test)
 s3_head_request_matches_the_independent_fixture :: proc(t: ^testing.T) {
-	// The library has no blocking HEAD, so the OpenSSL fixture is the reference.
 	request, ok := s3_head_request(
 		S3_REQUEST_FIXTURE_CONFIG,
 		S3_REQUEST_FIXTURE_CREDENTIALS,
@@ -556,7 +544,6 @@ s3_key_strict_refuses_traversal_and_control_characters :: proc(t: ^testing.T) {
 	defer delete(longest)
 	testing.expect(t, s3_key_strict(longest[:S3_KEY_BYTES_MAX]))
 	testing.expect(t, !s3_key_strict(longest))
-	// The request procs do not apply it: such keys are sent literally, percent-encoded.
 	request, ok := s3_get_request(S3_REQUEST_FIXTURE_CONFIG, S3_REQUEST_FIXTURE_CREDENTIALS, "a/../b")
 	testing.expect(t, ok)
 	testing.expect_value(t, request.url, "https://examplebucket.s3.us-east-1.amazonaws.com/a/../b")
@@ -728,7 +715,6 @@ s3_get_maps_status_and_releases_every_failed_body :: proc(t: ^testing.T) {
 		testing.expect(t, body == nil)
 	}
 
-	// A non-2xx status decides, even when the executor reports the body as oversized.
 	fixture.error = .Too_Large
 	fixture.body_size = 0
 	for item in cases {
@@ -845,7 +831,6 @@ S3_Observer_Record :: struct {
 	calls, failures: int,
 }
 
-// Written only by tests that hold aws_test_http_mutex.
 s3_observer_record: S3_Observer_Record
 
 s3_observer_test_observe :: proc(started: time.Tick, ok: bool) {
@@ -933,7 +918,6 @@ s3_observer_counts_a_missing_object_as_an_answer :: proc(t: ^testing.T) {
 	testing.expect_value(t, e, S3_Error.Invalid_Input)
 	testing.expect_value(t, s3_observer_record.calls, len(cases))
 
-	// A 404 whose body exceeded bytes_max is still an answer, not a failure.
 	failures := s3_observer_record.failures
 	fixture.error = .Too_Large
 	fixture.status = .Not_Found
@@ -985,7 +969,6 @@ s3_endpoint_is_a_host_and_port_only :: proc(t: ^testing.T) {
 
 @(test)
 s3_get_passes_ca_file_to_the_executor :: proc(t: ^testing.T) {
-	// The blocking calls report to the process-wide observer, which other tests count.
 	sync.mutex_lock(&aws_test_http_mutex)
 	defer sync.mutex_unlock(&aws_test_http_mutex)
 	context.allocator = context.temp_allocator
@@ -1111,7 +1094,6 @@ S3_Validation_Count :: struct {
 	digest:      string,
 }
 
-// Written only by tests that hold aws_test_http_mutex.
 s3_validation_count: S3_Validation_Count
 
 s3_validation_http :: proc(request: HTTP_Request) -> ([]u8, HTTP_Result) {
@@ -1331,7 +1313,6 @@ S3_Bound_Hash_HTTP :: struct {
 	digest:      string,
 }
 
-// Written only by tests that hold aws_test_http_mutex.
 s3_bound_hash_http_state: ^S3_Bound_Hash_HTTP
 
 s3_bound_hash_http :: proc(request: HTTP_Request) -> ([]u8, HTTP_Result) {
@@ -1375,7 +1356,6 @@ s3_timeout_http :: proc(request: HTTP_Request) -> ([]u8, HTTP_Result) {
 
 @(test)
 put_timeout_follows_body_size :: proc(t: ^testing.T) {
-	// The blocking calls report to the process-wide observer, which other tests count.
 	sync.mutex_lock(&aws_test_http_mutex)
 	defer sync.mutex_unlock(&aws_test_http_mutex)
 	config := S3_Config {
@@ -1423,7 +1403,6 @@ S3_Outcome_Fixture :: struct {
 	result: HTTP_Result,
 }
 
-// Written only by tests that hold aws_test_http_mutex.
 s3_outcome_fixture: ^S3_Outcome_Fixture
 
 s3_outcome_http :: proc(request: HTTP_Request) -> ([]u8, HTTP_Result) {
@@ -1542,17 +1521,12 @@ status_classifier_matches_the_documented_rule :: proc(t: ^testing.T) {
 	}
 }
 
-// A response laid out the way Surf builds one: body_storage allocated with
-// context.allocator and holding payload, body a view of its first body_length bytes.
-// capacity is spare when it is larger than the payload; Surf still takes a view of the whole length.
 s3_test_response :: proc(payload: string, body_length: int, capacity := 4096) -> network_client.Response {
 	storage := make([dynamic]u8, 0, capacity, context.allocator)
 	append(&storage, payload)
 	return {status = .OK, allocator = context.allocator, body_storage = storage, body = storage[:body_length]}
 }
 
-// Records each Free's old_size. The tracking allocator stores the size it saw at
-// allocation and will not notice a shorter free of the same pointer.
 S3_Body_Free_Log :: struct {
 	backing: mem.Allocator,
 	sizes:   [4]int,
@@ -1583,7 +1557,6 @@ s3_body_free_record :: proc(
 @(test)
 s3_get_body_hand_over_frees_exactly_once :: proc(t: ^testing.T) {
 	{
-		// Length and capacity match, so the caller frees Surf's block as it was allocated.
 		payload := "object bytes"
 		log := S3_Body_Free_Log {
 			backing = context.allocator,
@@ -1619,7 +1592,6 @@ s3_get_body_hand_over_frees_exactly_once :: proc(t: ^testing.T) {
 		testing.expectf(t, log.count == 1 && log.sizes[0] == len(payload), "frees %d %v", log.count, seen)
 	}
 	{
-		// Spare capacity is copied at the payload length; the capacity is released inside the take.
 		payload := "object bytes"
 		spare := 4096
 		log := S3_Body_Free_Log {
@@ -1654,7 +1626,6 @@ s3_get_body_hand_over_frees_exactly_once :: proc(t: ^testing.T) {
 		)
 	}
 	{
-		// A view that is not the whole buffer cannot be taken, so it is copied.
 		response := s3_test_response("object bytes and more", len("object bytes"))
 		storage := raw_data(response.body_storage)
 		body, ok := s3_get_body_take(&response, context.allocator)
@@ -1665,7 +1636,6 @@ s3_get_body_hand_over_frees_exactly_once :: proc(t: ^testing.T) {
 		delete(body, context.allocator)
 	}
 	{
-		// An empty body gives a result that frees cleanly.
 		response := s3_test_response("", 0)
 		body, ok := s3_get_body_take(&response, context.allocator)
 		testing.expect(t, ok)
@@ -1729,15 +1699,12 @@ s3_transport_errors_say_whether_to_retry :: proc(t: ^testing.T) {
 		expect(t, cause, .Unavailable)
 	}
 
-	// The address policy and the configuration refuse every try.
 	expect(t, async.Error(async.General_Error.Policy_Refused), .Invalid_Input)
 	expect(t, async.Error(async.General_Error.Invalid_Config), .Invalid_Input)
 	expect(t, async.Error(async.Certificate_Error.Key_Mismatch), .Invalid_Input)
 	expect(t, async.Error(x509.Error.Expired), .Rejected)
 }
 
-// One signed request costs the header array, the line slice and one text buffer
-// for the url and every header value; the canonical request is never built.
 @(test)
 signing_one_request_allocates_little :: proc(t: ^testing.T) {
 	backing := make([]u8, 64 * 1024)
@@ -1829,7 +1796,6 @@ Wipe_HTTP :: struct {
 	saw_token: bool,
 }
 
-// Written only by tests that hold aws_test_http_mutex.
 wipe_http_state: ^Wipe_HTTP
 
 wipe_http :: proc(request: HTTP_Request) -> ([]u8, HTTP_Result) {
@@ -1927,4 +1893,19 @@ blocking_sends_wipe_the_session_token :: proc(t: ^testing.T) {
 	request, built := s3_put_request(config, credentials, "key", transmute([]u8)payload, "text/plain", now)
 	testing.expect(t, built)
 	testing.expect_value(t, s3_request_header(request, "x-amz-security-token"), WIPE_SESSION_TOKEN)
+}
+
+@(test)
+documented_limits_are_the_real_ones :: proc(t: ^testing.T) {
+	testing.expect_value(t, CREDENTIAL_REFRESH_MARGIN, 5 * time.Minute)
+	testing.expect_value(t, CREDENTIAL_EXPIRY_SKEW, 15 * time.Second)
+	testing.expect_value(t, CREDENTIAL_STATIC_REFRESH, 15 * time.Minute)
+	testing.expect_value(t, S3_GET_BYTES_MAX, 64 * 1024 * 1024)
+	testing.expect_value(t, S3_GET_TIMEOUT_MS, 120000)
+	testing.expect_value(t, CREDENTIAL_METADATA_TIMEOUT_MS, 1500)
+	testing.expect_value(t, SES_ADDRESS_BYTES, 254)
+	testing.expect_value(t, SES_SUBJECT_BYTES, 200)
+	testing.expect_value(t, SES_TEXT_BYTES, 8192)
+	testing.expect_value(t, SES_TIMEOUT_MS, 15000)
+	testing.expect_value(t, READ_PATH_BYTES, 4096)
 }

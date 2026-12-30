@@ -20,16 +20,12 @@ SES_Error :: enum {
 	Invalid_Response,
 }
 
-// Longest mailbox ses_config_valid accepts.
 SES_ADDRESS_BYTES :: 254
 
-// Longest subject ses_send accepts.
 SES_SUBJECT_BYTES :: 200
 
-// Longest text body ses_send accepts.
 SES_TEXT_BYTES :: 8192
 
-// How long ses_send waits for an answer.
 SES_TIMEOUT_MS :: 15000
 #assert(SES_TIMEOUT_MS <= HTTP_TIMEOUT_MAX_MS)
 
@@ -76,10 +72,6 @@ ses_config_valid :: proc(config: SES_Config) -> bool {
 	return true
 }
 
-// Blocks up to 15 s. Payload and signature sit in a private arena wiped before
-// return; a zero now means time.now().
-// SES has no idempotency token, so only Unavailable (no answer) is safe to retry: any other
-// answer than 200 is Rejected, throttles included, and a 200 with a lost body is Invalid_Response.
 ses_send :: proc(
 	config: SES_Config,
 	credentials: AWS_Credentials,
@@ -119,8 +111,6 @@ ses_send :: proc(
 	}
 	host := fmt.tprintf("email.%s.amazonaws.com", config.region)
 	path := "/v2/email/outbound-emails"
-	// Inlined fmt.tprintf replaces context.temp_allocator. Point it back at the
-	// private arena before the stamp, the signed headers, and the response copy.
 	context.temp_allocator = mem.arena_allocator(&temp.arena)
 	stamp, stamp_ok := s3_timestamp(signing_time(now))
 	if !stamp_ok {
@@ -136,7 +126,6 @@ ses_send :: proc(
 	data, result := http_execute(
 		{method = .POST, url = url, body = payload, headers = headers, timeout_ms = SES_TIMEOUT_MS},
 	)
-	// A status means SES answered: only its absence makes a retry safe.
 	if result.status == .None {
 		return .Unavailable
 	}
@@ -156,10 +145,6 @@ ses_send :: proc(
 	return .None
 }
 
-// The signed headers of one SES send, in the order they are sent:
-// Content-Type, x-amz-date, an optional x-amz-security-token and Authorization.
-// Values other than the constant Content-Type share one buffer in
-// context.temp_allocator; nil when it cannot be had or the stamp is shorter than 8.
 ses_headers :: proc(region: string, credentials: AWS_Credentials, host, stamp: string, payload: []u8) -> []HTTP_Header {
 	if len(stamp) < 8 {
 		return nil
@@ -208,7 +193,6 @@ ses_headers :: proc(region: string, credentials: AWS_Credentials, host, stamp: s
 	if headers_error != nil {
 		return nil
 	}
-	// Values are cut from the buffer once it is complete, so growth cannot move them.
 	strings.write_string(&builder, stamp)
 	date_end := strings.builder_len(builder)
 	token_end := date_end
@@ -217,7 +201,6 @@ ses_headers :: proc(region: string, credentials: AWS_Credentials, host, stamp: s
 		token_end = strings.builder_len(builder)
 	}
 	sigv4_authorization_write(&builder, credentials.access_key, stamp, region, "ses", signed, &signature)
-	// Growth would have moved the buffer; the values below are cut from it.
 	assert(strings.builder_len(builder) <= size, "ses_headers wrote more than it reserved")
 
 	text := strings.to_string(builder)

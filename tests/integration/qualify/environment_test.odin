@@ -7,12 +7,9 @@ import "core:sys/posix"
 import "core:testing"
 import "core:time"
 
-// Environment-mode qualification with synthetic keys and an owned fake CLI only.
 ROLE :: "arn:aws:iam::" + ACCOUNT + ":role/webtools-qualification-s3"
 ASSUMED :: "arn:aws:sts::" + ACCOUNT + ":assumed-role/webtools-qualification-s3/owned-session"
 
-// Plans against a role instead of a profile and installs a fake AWS CLI that
-// accepts exactly one STS call with exactly the owned temporary credentials.
 environment_fixture :: proc(test: ^Test, arn := ASSUMED, account := ACCOUNT, role := ROLE) {
 	fixture(test)
 	resource := resource_default()

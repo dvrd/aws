@@ -11,8 +11,6 @@ import "core:testing"
 import "core:time"
 import surf "shared:surf"
 
-// Unit tests of cmd/qualify/runner.odin: plan, the run state machine, receipts,
-// credential checks and expiry instants.
 @(test)
 plan_is_private_and_does_not_launch_or_reissue_run :: proc(t: ^testing.T) {
 	test: Test
@@ -237,7 +235,6 @@ sts_checks_the_exported_triple_and_rejects_wrong_account :: proc(t: ^testing.T) 
 	defer test_end(&test)
 	fixture(&test)
 	planned(&test)
-	// A real, trusted file: the CLI is checked before any capture.
 	test.runner.arguments.aws_cli = strings.concatenate({test.root, "/fake-aws"})
 	write_file(test.runner.arguments.aws_cli, "#!/bin/sh\nexit 1\n", posix.S_IRWXU)
 	test.runner.variable = variable_fixed
@@ -245,7 +242,6 @@ sts_checks_the_exported_triple_and_rejects_wrong_account :: proc(t: ^testing.T) 
 	test.variables["LINEAR_API"] = "fake-linear-secret"
 	scope := document(&test, "scope.json")
 
-	// kind selects the account the fake identity reports; status the export expiry.
 	test.runner.capture =
 	proc(
 		runner: ^Runner,
@@ -320,7 +316,6 @@ live_binary_singleton_and_false_success_guards :: proc(t: ^testing.T) {
 		_, failure = command(&test, "run")
 		testing.expect_value(t, failure, Failure.Locked)
 	}
-	// A put that answers without proving ownership is not a success.
 	test.runner.launch =
 	proc(
 		runner: ^Runner,
@@ -362,7 +357,6 @@ the_planned_probe_is_a_private_copy :: proc(t: ^testing.T) {
 	testing.expect(t, text_is(state, "binary", copy))
 	testing.expect(t, text_is(state, "binary_sha256", sha256_hex(transmute([]u8)read_text(copy))))
 	testing.expect(t, text_is(state, "binary_source", test.runner.arguments.binary))
-	// The original no longer matters once the copy is made.
 	write_file(test.runner.arguments.binary, "#!/bin/sh\nexit 1\n", posix.S_IRWXU)
 	_, failure := command(&test, "run")
 	testing.expect_value(t, failure, Failure.None)
@@ -378,7 +372,6 @@ a_state_bound_to_an_outside_probe_is_refused :: proc(t: ^testing.T) {
 	planned(&test)
 	test.runner.launch = launch_forbidden
 	test.runner.capture = capture_forbidden
-	// Same bytes, same digest: only the path differs.
 	state := document(&test, "state.json")
 	state["binary"] = test.runner.arguments.binary
 	write_document(state_file(&test.runner, "state.json"), state)
@@ -418,7 +411,6 @@ the_aws_cli_must_be_absolute_and_trusted :: proc(t: ^testing.T) {
 	testing.expect_value(t, failure, Failure.AWS_CLI_Required)
 	testing.expect_value(t, test.captures, 0)
 
-	// A link to a trusted CLI is resolved, and only the resolved file is run.
 	write_file(cli, "#!/bin/sh\nexit 1\n", posix.S_IRWXU)
 	link := strings.concatenate({test.root, "/aws-link"})
 	testing.expect(t, posix.symlink(strings.clone_to_cstring(cli), strings.clone_to_cstring(link)) == .OK)
@@ -471,7 +463,6 @@ instants_need_an_explicit_zone_and_apply_it :: proc(t: ^testing.T) {
 	base, base_ok := instant_parse("2030-01-02T03:04:05Z")
 	testing.expect(t, base_ok)
 	testing.expect_value(t, time.time_to_unix(base), 1893553445)
-	// Keep this list identical to the other expiry-parser test.
 	for text in ([]string{
 		"2030-01-02T03:04:05+00:00",
 		"2030-01-02T03:04:05.1Z",
@@ -484,7 +475,6 @@ instants_need_an_explicit_zone_and_apply_it :: proc(t: ^testing.T) {
 		instant, ok := instant_parse(text)
 		testing.expect(t, ok && instant == base, text)
 	}
-	// Keep this list identical to the other expiry-parser test.
 	for text in ([]string{
 		"",
 		"invalid",
@@ -750,7 +740,6 @@ phase_gates_refuse_the_wrong_command :: proc(t: ^testing.T) {
 
 @(test)
 qualification_refuses_china_and_govcloud_roles :: proc(t: ^testing.T) {
-	// role_valid concatenates the prefix. The suite fails on leaks, so this uses the temp allocator.
 	context.allocator = context.temp_allocator
 	account := "123456789012"
 	testing.expect(t, role_valid("arn:aws:iam::123456789012:role/qualification", account))

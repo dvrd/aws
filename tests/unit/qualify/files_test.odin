@@ -6,9 +6,6 @@ import "core:strings"
 import "core:sys/posix"
 import "core:testing"
 
-// Unit tests of cmd/qualify/files.odin: private files, atomic replacement, the
-// state lock and the probe digest.
-
 @(test)
 private_documents_must_be_owner_only_regular_and_small :: proc(t: ^testing.T) {
 	test: Test
@@ -29,7 +26,6 @@ private_documents_must_be_owner_only_regular_and_small :: proc(t: ^testing.T) {
 	_, failure = read_private(path)
 	testing.expect_value(t, failure, Failure.Metadata_Too_Large)
 
-	// A link is not followed, and a second name makes a file not private.
 	write_file(path, `{"a":1}`)
 	link := strings.concatenate({test.root, "/link.json"})
 	testing.expect(t, os.symlink(path, link) == nil)
@@ -55,7 +51,6 @@ atomic_replaces_a_document_with_a_private_file :: proc(t: ^testing.T) {
 	stored, failure := read_private(strings.concatenate({test.root, "/state.json"}))
 	testing.expect_value(t, failure, Failure.None)
 	testing.expect(t, text_is(stored, "phase", "COMPLETE"))
-	// No temporary file is left behind.
 	entries, _ := os.read_all_directory_by_path(test.root, context.allocator)
 	for entry in entries {
 		testing.expectf(t, !strings.has_prefix(entry.name, ".qualification-"), "%s", entry.name)
@@ -134,7 +129,6 @@ probe_install_copies_the_hashed_bytes :: proc(t: ^testing.T) {
 	testing.expect(t, posix.S_ISREG(info.st_mode))
 	testing.expect_value(t, permission_bits(info.st_mode), 0o700)
 
-	// A second install replaces the earlier copy.
 	write_file(source, "#!/bin/sh\nexit 2\n", posix.S_IRWXU)
 	again, replaced := probe_install(source, directory)
 	testing.expect_value(t, replaced, Failure.None)
@@ -142,7 +136,6 @@ probe_install_copies_the_hashed_bytes :: proc(t: ^testing.T) {
 	testing.expect(t, again != digest)
 	testing.expect_value(t, read_text(copy), read_text(source))
 
-	// A linked source is never followed.
 	link := strings.concatenate({test.root, "/probe-link"})
 	testing.expect(t, posix.symlink(strings.clone_to_cstring(source), strings.clone_to_cstring(link)) == .OK)
 	_, linked := probe_install(link, directory)
@@ -150,7 +143,6 @@ probe_install_copies_the_hashed_bytes :: proc(t: ^testing.T) {
 	_, relative := probe_install("probe", directory)
 	testing.expect_value(t, relative, Failure.Absolute_Binary_Required)
 
-	// A link in place of the copy is neither followed nor replaced.
 	target := strings.concatenate({test.root, "/target"})
 	write_file(target, "untouched")
 	testing.expect(t, posix.unlink(strings.clone_to_cstring(copy)) == .OK)

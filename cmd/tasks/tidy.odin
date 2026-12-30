@@ -1,9 +1,3 @@
-// Shape checks for src/, cmd/ and tests/. task check and task check:fast run
-// them before compiling.
-//
-// PROC_LINES_MAX_SRC and PROC_LINES_MAX_CMD are the longest procedure in each
-// tree, counted from the proc line through its closing brace. They only go down:
-// a longer procedure fails, and so does a ceiling the longest no longer reaches.
 package main
 
 import "base:runtime"
@@ -16,10 +10,8 @@ import ast "core:odin/ast"
 import parser "core:odin/parser"
 import "core:odin/tokenizer"
 
-// Measured on the tree this check accepts. Lower these when a long procedure
-// is split. The target is 70 lines, reached by the ratchet.
-PROC_LINES_MAX_SRC :: 89
-PROC_LINES_MAX_CMD :: 124
+PROC_LINES_MAX_SRC :: 85
+PROC_LINES_MAX_CMD :: 119
 
 LINE_COLUMNS_MAX :: 120
 
@@ -159,8 +151,6 @@ tidy_apply_ceiling :: proc(
 	}
 }
 
-// Longest procedures in one file. ok is false when the parser rejects the file.
-// The returned spans own their path and name strings.
 tidy_procedure_spans :: proc(path, text: string) -> (spans: []Proc_Span, ok: bool) {
 	sync.mutex_lock(&tidy_parse_mu)
 	defer sync.mutex_unlock(&tidy_parse_mu)
@@ -268,7 +258,6 @@ tidy_overlong :: proc(spans: []Proc_Span, ceiling: int) -> []Note {
 	return notes[:]
 }
 
-// high when ceiling is above the longest procedure, including when there are none.
 tidy_ceiling_high :: proc(longest, ceiling: int, ceiling_name: string) -> (message: string, high: bool) {
 	if ceiling <= longest {
 		return "", false
@@ -276,7 +265,6 @@ tidy_ceiling_high :: proc(longest, ceiling: int, ceiling_name: string) -> (messa
 	return strings.clone(fmt.tprintf("lower %s to %d", ceiling_name, longest)), true
 }
 
-// 120 code points. A URL, or one string literal that accounts for the excess, stays.
 tidy_columns :: proc(path, text: string, notes: ^[dynamic]Finding) {
 	tokens, tokenized := tidy_odin_tokens(path, text)
 	defer delete(tokens)
@@ -322,9 +310,6 @@ tidy_string_accounts_for :: proc(text: string, tokens: []Token_Span, line: Line,
 	return rest <= LINE_COLUMNS_MAX
 }
 
-// A tab indents and spaces after it only align. Mixed indentation is a space
-// before a tab, or an Odin code line indented with spaces. Bytes inside a
-// comment or a string are the comment's or the string's.
 tidy_shape :: proc(path, text: string, notes: ^[dynamic]Finding) {
 	tokens, _ := tidy_odin_tokens(path, text)
 	defer delete(tokens)
@@ -347,8 +332,6 @@ tidy_shape :: proc(path, text: string, notes: ^[dynamic]Finding) {
 	}
 }
 
-// FIXME and when ODIN_DEBUG are banned in src/ only. A context.allocator
-// default is not banned.
 tidy_banned_src :: proc(path, text: string, notes: ^[dynamic]Finding) {
 	lines := tidy_lines(text)
 	defer delete(lines)

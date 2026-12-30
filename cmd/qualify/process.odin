@@ -6,7 +6,6 @@ import "core:strings"
 import "core:sys/posix"
 import "core:time"
 
-// Zeroes the NAME=value strings built for a child; the parent no longer needs them.
 variables_wipe :: proc(variables: []cstring) {
 	for variable in variables {
 		if variable != nil {
@@ -15,9 +14,6 @@ variables_wipe :: proc(variables: []cstring) {
 	}
 }
 
-// Runs a child in its own session with only the given environment and no input or error
-// stream; returns its exit code and at most limit bytes of output. Past deadline (monotonic)
-// or limit it is killed with its group and reaped, and a reaped pid is never signalled.
 capture_child :: proc(
 	runner: ^Runner,
 	argv: []string,
@@ -66,7 +62,6 @@ capture_child :: proc(
 		return 0, nil, .System
 	}
 	if child == 0 {
-		// Only system calls from here: the parent may hold locks in other threads.
 		posix.setsid()
 		posix.dup2(null, 0)
 		posix.dup2(channel[1], 1)
@@ -77,7 +72,6 @@ capture_child :: proc(
 		posix.execve(arguments[0], raw_data(arguments), raw_data(variables))
 		posix._exit(127)
 	}
-	// The child has its own copy of the environment.
 	variables_wipe(variables[:])
 	posix.close(null)
 	posix.close(channel[1])
@@ -85,8 +79,6 @@ capture_child :: proc(
 	status: c.int
 	defer {
 		if !reaped {
-			// The child may not have called setsid yet, so its group may not exist:
-			// kill the child itself, then the group it may have started after exec.
 			posix.kill(child, .SIGKILL)
 			posix.killpg(child, .SIGKILL)
 			child_wait(child, &status, 5 * time.Second)
@@ -129,7 +121,6 @@ capture_child :: proc(
 	case .Running:
 		return 0, nil, .Child_Deadline
 	case .Lost:
-		// The kernel or someone else reaped it: never signal that pid again.
 		reaped = true
 		return 0, nil, .System
 	case .Reaped:
@@ -144,12 +135,11 @@ capture_child :: proc(
 }
 
 Child_Wait :: enum {
-	Reaped, // status holds the child's exit status
-	Running, // patience ran out; the child was not reaped
-	Lost, // waitpid failed: the status is unknown (for example SIGCHLD is ignored)
+	Reaped,
+	Running,
+	Lost,
 }
 
-// Reaps child within patience of real time.
 child_wait :: proc(child: posix.pid_t, status: ^c.int, patience: time.Duration) -> Child_Wait {
 	started := time.tick_now()
 	for {

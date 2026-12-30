@@ -9,16 +9,14 @@ import "core:testing"
 import "core:thread"
 import "core:time"
 
-// Many readers against one refresher. Each generation is a distinct triple, so a
-// lease that mixed two generations, or outlived its storage, shows as a mismatch.
 Credential_Stress :: struct {
 	cache:      Credential_Cache,
-	now:        i64, // unix seconds, atomic
-	generation: i64, // atomic
-	stop:       i64, // atomic
-	leases:     i64, // atomic
-	mismatches: i64, // atomic
-	unexpected: i64, // atomic
+	now:        i64,
+	generation: i64,
+	stop:       i64,
+	leases:     i64,
+	mismatches: i64,
+	unexpected: i64,
 }
 
 credential_stress: ^Credential_Stress
@@ -30,7 +28,6 @@ credential_stress_clock :: proc(data: rawptr) -> time.Time {
 credential_stress_http :: proc(request: HTTP_Request) -> ([]u8, HTTP_Result) {
 	state := credential_stress
 	generation := sync.atomic_add(&state.generation, 1)
-	// Every document expires one hour after the moment it was fetched.
 	year, month, day := time.date(time.unix(sync.atomic_load(&state.now) + 3600, 0))
 	hour, minute, second := time.clock(time.unix(sync.atomic_load(&state.now) + 3600, 0))
 	body := fmt.tprintf(
@@ -54,7 +51,6 @@ credential_stress_reader :: proc(data: rawptr) {
 	for sync.atomic_load(&state.stop) == 0 {
 		lease: Credential_Lease
 		failure: Credential_Error
-		// Both kinds of lease share the snapshots.
 		if turn % 2 == 0 {
 			lease, failure = credential_lease_cached(&state.cache)
 		} else {
@@ -62,7 +58,6 @@ credential_stress_reader :: proc(data: rawptr) {
 		}
 		turn += 1
 		if failure.kind != .None {
-			// Only Expired can happen: the provider always succeeds and readers stay below the waiter cap.
 			if failure.kind != .Expired {
 				sync.atomic_add(&state.unexpected, 1)
 			}
@@ -111,8 +106,6 @@ credential_cache_serves_consistent_triples_under_concurrent_refresh :: proc(t: ^
 	for &reader in readers {
 		reader = thread.create_and_start_with_data(state, credential_stress_reader)
 	}
-	// Each step moves the clock into the margin of the current credentials, so
-	// every refresh publishes a new generation while leases are being taken.
 	refreshes := 0
 	for step in 0 ..< 400 {
 		sync.atomic_add(&state.now, 3600 - 60)
@@ -120,7 +113,6 @@ credential_cache_serves_consistent_triples_under_concurrent_refresh :: proc(t: ^
 		if failure.kind == .None {
 			refreshes += 1
 		} else {
-			// A reader's own refresh can be running: that is the only other outcome.
 			testing.expect_value(t, failure.kind, Credential_Error_Kind.Busy)
 		}
 		if step % 16 == 0 {
@@ -137,6 +129,5 @@ credential_cache_serves_consistent_triples_under_concurrent_refresh :: proc(t: ^
 	testing.expect(t, sync.atomic_load(&state.leases) > 0)
 	testing.expect_value(t, sync.atomic_load(&state.mismatches), 0)
 	testing.expect_value(t, sync.atomic_load(&state.unexpected), 0)
-	// No reader is left on any snapshot, so the cache can be destroyed.
 	testing.expect_value(t, credential_cache_destroy(&state.cache).kind, Credential_Error_Kind.None)
 }

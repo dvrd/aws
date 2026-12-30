@@ -68,8 +68,6 @@ scope_valid :: proc(bucket, region, key: string) -> bool {
 	return hex_id(parts[2][:32])
 }
 
-// Records only the status and a count, then delegates to the default executor: verified TLS,
-// no redirects, no replay. The wait is at most 10 s. No XML is kept.
 capture_get :: proc(request: aws.HTTP_Request) -> ([]u8, aws.HTTP_Result) {
 	capture := cast(^Capture)context.user_ptr
 	assert(capture != nil)
@@ -112,7 +110,6 @@ run :: proc(args: []string) -> Result {
 	previous := context.user_ptr
 	context.user_ptr = &capture
 	defer context.user_ptr = previous
-	// Public synthetic values only. Ambient environment/profile keys are never read.
 	body, error := aws.s3_get(
 		{bucket = args[2], region = args[4]},
 		{access_key = "invalid-synthetic-access", secret_key = "public-fixture-not-a-secret"},

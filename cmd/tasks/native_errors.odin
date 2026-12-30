@@ -6,8 +6,6 @@ import "core:os"
 NATIVE_ERRORS_PROBE :: "tests/e2e/native_errors/probe"
 NATIVE_ERRORS_PEER :: "tests/e2e/native_errors/peer"
 
-// Builds the S3 error probe and its TLS 1.3 peer (tests/e2e/native_errors), then runs
-// the peer's 13 response, trust and wrong-status cases over loopback.
 native_errors_command :: proc(arguments: []string) -> int {
 	work, created := work_directory("native-errors")
 	if !created {

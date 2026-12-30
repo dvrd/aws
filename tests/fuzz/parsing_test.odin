@@ -5,9 +5,6 @@ import "core:os"
 import "core:strings"
 import "core:testing"
 
-// Fuzzing of every check that reads text from outside: expiry instants,
-// endpoints, keys, metadata paths and URLs, header values, credentials and
-// credentials files.
 @(test)
 fuzz_text_checks_accept_only_what_they_promise :: proc(t: ^testing.T) {
 	context.allocator = context.temp_allocator
@@ -65,7 +62,6 @@ fuzz_text_checks_accept_only_what_they_promise :: proc(t: ^testing.T) {
 			fuzz_ok(t, permitted, round, url)
 		}
 
-		// A value the validator accepts cannot end its line.
 		value := fuzz_text(&fuzz, 24, "Name: value\t :")
 		header := HTTP_Header{name = "X-Trace", value = value}
 		if http_headers_validate({header}).cause == nil {
@@ -88,7 +84,6 @@ fuzz_text_checks_accept_only_what_they_promise :: proc(t: ^testing.T) {
 			free_all(context.temp_allocator)
 		}
 	}
-	// The generators do reach the accepting paths, so the properties were exercised.
 	for count, index in accepted {
 		fuzz_ok(t, count > 0, rounds, fmt.tprintf("check %d never accepted an input", index))
 	}

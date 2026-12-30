@@ -2,7 +2,7 @@
 
 An Odin library that signs and sends AWS requests (S3 and SES) and resolves the credentials they need. Other projects import it as `shared:aws`. It uses SigV4 and the `shared:surf` HTTP client, and also signs requests for a transport the caller owns, such as an async client.
 
-The package documentation is in `src/doc.odin` (`odin doc src`). To build, test or release the library, read `AGENTS.md`.
+The API contract is in [docs/api.md](docs/api.md). To build, test or release the library, read `AGENTS.md`.
 
 ## Operations
 

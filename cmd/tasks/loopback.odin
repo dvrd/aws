@@ -12,13 +12,8 @@ SANITIZED_FLAGS :: []string{"-thread-count:1", "-vet", VET_PACKAGES, "-warnings-
 LOOPBACK_PEER :: "tests/e2e/loopback/peer"
 LOOPBACK_DEFAULT_PROBE :: "tests/e2e/loopback/production_get_probe"
 LOOPBACK_OBSERVER_PROBE :: "tests/e2e/loopback/observer_probe"
-// The observer probe is compiled together with the observation the live
-// qualification probe reports.
 LOOPBACK_OBSERVATION :: "tests/qualification/probe/get_observation.odin"
 
-// Observes the native S3 GET against an owned loopback peer that accepts one
-// connection and reads the TLS ClientHello. No provider, no credentials. With no
-// --mode both probes run; a report is written only on request.
 loopback_command :: proc(arguments: []string) -> int {
 	mode, report := "", ""
 	for index := 0; index < len(arguments); index += 1 {
@@ -40,7 +35,6 @@ loopback_command :: proc(arguments: []string) -> int {
 	if !sanitizer_clang_select() {
 		return 1
 	}
-	// Compiled once. Each mode starts its own process; the peer accepts one connection.
 	peer_work, created := work_directory("loopback-peer")
 	if !created {
 		return fail("cannot create a work directory")
@@ -74,7 +68,6 @@ ready_port :: proc(text: string) -> int {
 	return port if ok else 0
 }
 
-// Builds one loopback program, its compiler output in log; prints the log when it fails.
 loopback_build :: proc(build: []string, log: string) -> int {
 	say("progress: %s", command_describe(build))
 	child, started := spawn({command = build, output = log, errors = "&output"})

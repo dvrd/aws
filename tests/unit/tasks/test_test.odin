@@ -5,9 +5,6 @@ import "core:os"
 import "core:strings"
 import "core:testing"
 
-// Unit tests of cmd/tasks/test.odin: the unit-file rule, where a suite is
-// compiled, which suites --package selects, and relative imports.
-
 @(test)
 relative_imports_are_recognised :: proc(t: ^testing.T) {
 	path, found := import_relative(`import surf "../surf"`)
@@ -20,7 +17,6 @@ relative_imports_are_recognised :: proc(t: ^testing.T) {
 	testing.expect(t, !found)
 }
 
-// A throwaway checkout: each entry is a path and its contents.
 checkout_make :: proc(t: ^testing.T, files: []struct {
 		path, text: string,
 	}) -> string {
@@ -101,8 +97,6 @@ suites_compile_into_the_package_they_declare :: proc(t: ^testing.T) {
 	for item in expected {
 		testing.expectf(t, found[item[0]] == item[1], "%s: %s", item[0], found[item[0]])
 	}
-	// --package selects a directory and everything below it, and nothing that
-	// only shares a prefix.
 	testing.expect_value(t, len(suites_find(root, "unit", homes)), 2)
 	testing.expect_value(t, len(suites_find(root, "unit/tool", homes)), 1)
 	testing.expect_value(t, len(suites_find(root, "qualification", homes)), 1)

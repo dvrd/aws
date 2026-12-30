@@ -8,8 +8,6 @@ import "core:sys/posix"
 import "core:testing"
 import "core:time"
 
-// Unit tests of cmd/qualify/process.odin. Real owned children only: short shell
-// fixtures, no CLI, probe or network.
 child_fixture :: proc(test: ^Test, script: string) -> string {
 	fixture(test)
 	path := strings.concatenate({test.root, "/child"})
@@ -37,14 +35,12 @@ child_past_its_deadline_is_killed_and_reaped :: proc(t: ^testing.T) {
 	test: Test
 	context.allocator = test_begin(&test, t)
 	defer test_end(&test)
-	// The sleeper inherits the pipe, so only killing the whole group ends the read.
 	path := child_fixture(&test, "#!/bin/sh\nsleep 30 &\nsleep 30\n")
 	started := time.tick_now()
 	deadline := test.runner.monotonic(&test.runner) + 200 * time.Millisecond
 	_, output, failure := capture_child(&test.runner, {path}, nil, deadline, 32)
 	testing.expect_value(t, failure, Failure.Child_Deadline)
 	testing.expect_value(t, len(output), 0)
-	// Well below the child's 30 s sleep, with room for a sanitizer build.
 	testing.expect(t, time.tick_since(started) < 15 * time.Second, "the child is not waited for")
 }
 
@@ -97,14 +93,12 @@ children_killed_right_after_fork_never_finish :: proc(t: ^testing.T) {
 	test: Test
 	context.allocator = test_begin(&test, t)
 	defer test_end(&test)
-	// One script for every run, so all their markers stay under the one test root.
 	path := child_fixture(&test, "#!/bin/sh\nsleep 1\ntouch \"$MARKER\"\n")
 	for i in 0 ..< 20 {
 		variables := make(map[string]string)
 		variables["MARKER"] = fmt.aprintf("%s/finished-%d", test.root, i)
 		deadline := test.runner.monotonic(&test.runner) + 1 * time.Millisecond
 		_, _, failure := capture_child(&test.runner, {path}, variables, deadline, 32)
-		// The 1 ms deadline may be raced; the child must never run to completion.
 		testing.expect(t, failure == .Child_Deadline || failure == .None, "a deadline or an exit")
 	}
 	time.sleep(1500 * time.Millisecond)

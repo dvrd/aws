@@ -2,8 +2,6 @@ package main
 
 import "core:testing"
 
-// Unit tests of cmd/tasks/fuzz.odin: seed and round options, and the replay line.
-
 @(test)
 fuzz_options_read_a_seed_and_a_round_count :: proc(t: ^testing.T) {
 	seed, seed_set, rounds, rounds_set, ok := fuzz_parse([]string{"--seed", "42", "--rounds", "1000"})

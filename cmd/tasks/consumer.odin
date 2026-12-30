@@ -3,7 +3,6 @@ package main
 import "core:fmt"
 import "core:os"
 
-// The library and every dependency recorded in .krs/packages.json.
 consumer_libraries :: proc(root: string) -> (names: []string, ok: bool) {
 	pins, parsed := pins_read(root)
 	if !parsed {
@@ -27,8 +26,6 @@ main :: proc() {
 }
 `
 
-// Builds and runs a program that vendors copies of the library and its
-// dependencies, the way a consumer without the shared collection would.
 consumer_command :: proc(arguments: []string) -> int {
 	work, created := work_directory("consumer")
 	if !created {

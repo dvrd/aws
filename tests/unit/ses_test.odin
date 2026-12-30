@@ -46,8 +46,6 @@ ses_operation_uses_injected_http_and_preserves_outcomes :: proc(t: ^testing.T) {
 	state.status = .None
 	state.ok = false
 	testing.expect_value(t, ses_send(config, credentials, "subject", "body", time.Time{}, aws_test_http), .Unavailable)
-	// SES answered 200 but the body was lost: the message was accepted, so this
-	// must never be reported as Unavailable (which invites a resend).
 	state.status = .OK
 	state.ok = false
 	testing.expect_value(
@@ -73,7 +71,6 @@ SES_Validation :: struct {
 	token: string,
 }
 
-// Written only by tests that hold aws_test_http_mutex.
 ses_validation: SES_Validation
 
 ses_validation_http :: proc(request: HTTP_Request) -> ([]u8, HTTP_Result) {
@@ -238,7 +235,6 @@ ses_signs_with_the_current_time_and_treats_every_answer_as_acknowledged :: proc(
 			{403, .Rejected},
 			{404, .Rejected},
 			{301, .Rejected},
-			// A throttle or a server error is still an acknowledged answer.
 			{429, .Rejected},
 			{503, .Rejected},
 		}) {

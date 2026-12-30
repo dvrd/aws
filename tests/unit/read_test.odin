@@ -123,8 +123,6 @@ concurrent_growth_shrink_and_erasure :: proc(t: ^testing.T) {
 	path := fmt.aprintf("%s/config", directory)
 	defer delete(path)
 	defer os.remove(path)
-	// Allocation is after fstat, so this deterministic hook changes the same
-	// open file before reading; no timing-dependent background thread is needed.
 	cases := []struct {
 		initial, replacement: string,
 		limit:                int,

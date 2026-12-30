@@ -5,9 +5,6 @@ import "core:strings"
 import "core:testing"
 import "shared:async"
 
-// Unit tests of src/sigv4.odin: the streaming signer against the string signer
-// and the botocore references it replaces.
-
 @(test)
 sigv4_streaming_matches_the_string_signer :: proc(t: ^testing.T) {
 	stamp :: "20130524T000000Z"
@@ -16,7 +13,7 @@ sigv4_streaming_matches_the_string_signer :: proc(t: ^testing.T) {
 		method: async.HTTP_Method,
 		path, payload_hash, service, region: string,
 		headers:                                             []Sigv4_Header,
-		signature:                                           string, // from tests/conformance/botocore_test.odin
+		signature:                                           string,
 	}
 	ses_payload := "{\"fixture\":true}"
 	cases := []Case {

@@ -1,14 +1,3 @@
-// Public S3 default native TLS error boundary; owned loopback and public fixtures only.
-//
-// Usage: <driver> --probe <probe-binary> [--report <path>], run from the repository
-// root. Each case serves one TLS 1.3 connection to the probe built from
-// tests/e2e/native_errors/probe and checks what both sides observed.
-//
-// The server runs on async's runtime through the connection bridge in the async
-// root. The fork's core:nbio loop hangs on Linux: io_uring_enter waits for a
-// completion while a callback queued from another callback sits unread, so the
-// handshake timeout never fires. async's TLS server tests left that loop for
-// the same reason.
 package main
 
 import "core:bytes"
@@ -62,7 +51,6 @@ Case :: struct {
 	wrong_status_negative: bool,
 	native_exit:           int,
 	observation:           Observation,
-	// The peer's side, flattened as in the report.
 	connections:            int,
 	requests:               int,
 	signed_session_request: bool,
@@ -109,7 +97,6 @@ Session :: struct {
 	closed:      bool,
 }
 
-// One accepted socket, served on a single task of an async runtime.
 Owned_Peer :: struct {
 	session:      ^Session,
 	certificate:  ^tls.Certificate,
@@ -120,14 +107,11 @@ Owned_Peer :: struct {
 	socket:       async.Socket,
 	loop:         async.Connection_Executor,
 	transport:    async.Connection_Transport,
-	// Set once the TLS server has accepted its handshake, so cancellation closes
-	// through that server rather than the raw socket.
 	ready:     bool,
 	failure:   string,
 	finished:  sync.Sema,
 }
 
-// The child that is still running, so a failed check never leaves it behind.
 owned_child: os.Process
 owned_child_running: bool
 
@@ -185,7 +169,6 @@ session_close :: proc(s: ^Session) {
 }
 
 session_read :: proc(s: ^Session) {
-	// Mirrors the Python peer: 4096-byte reads for the head, then exactly the missing body.
 	size := min(4096, len(s.input) - s.used)
 	if s.head_found {
 		size = s.body_size - (s.used - s.body_start)
@@ -204,7 +187,6 @@ session_read :: proc(s: ^Session) {
 handshake_done :: proc(op: ^tls.Server_Async_Handshake_Operation) {
 	s := cast(^Session)op.user_data
 	if op.err != nil {
-		// The probe refused the certificate (or left) before any request.
 		s.observed.tls_rejected = true
 		session_close(s)
 		return
@@ -286,7 +268,6 @@ write_done :: proc(op: ^net.Async_Operation) {
 	session_close(s)
 }
 
-// Returns the reason the request head is not the expected signed request, or "".
 request_head_check :: proc(s: ^Session, head: string) -> string {
 	lines := strings.split(head, "\r\n", context.temp_allocator)
 	if lines[0] != fmt.tprintf("%s %s HTTP/1.1", s.method, TARGET) {
@@ -333,7 +314,6 @@ request_head_check :: proc(s: ^Session, head: string) -> string {
 	return ""
 }
 
-// Polls the non-blocking listener for one connection until the window closes.
 accept_within :: proc(listener: net.TCP_Socket, window: time.Duration) -> (socket: net.TCP_Socket, accepted: bool) {
 	started := time.tick_now()
 	for {
@@ -452,9 +432,6 @@ peer_cancel :: proc(p: rawptr) -> async.Resume_Result {
 	return result
 }
 
-// Waits until the task's on_done runs. A task that is still waiting is cancelled
-// and given one more window; past that the process exits so the case cannot sit
-// until the driver's own deadline.
 peer_join :: proc(peer: ^Owned_Peer) {
 	if sync.sema_wait_with_timeout(&peer.finished, CHILD_TIMEOUT) {
 		return
@@ -605,7 +582,6 @@ run_case :: proc(
 	}
 	owned_child_running = false
 
-	// The child has exited, so the pipe holds everything it wrote.
 	output := make([dynamic]u8, 0, 4096, context.temp_allocator)
 	chunk: [4096]u8
 	for {
@@ -634,7 +610,6 @@ run_case :: proc(
 		}
 	}
 
-	// The native child emits a fixed numeric/bool observation only; no response body.
 	observation := observation_decode(output[:], method, status)
 	exit_expected := 1 if wrong_status else 0
 	if state.exit_code != exit_expected {
@@ -670,7 +645,6 @@ run_case :: proc(
 	}
 }
 
-// The probe prints one JSON object with exactly passed, ok, transport_ok and status.
 observation_decode :: proc(output: []u8, method: string, status: int) -> (observation: Observation) {
 	value, parse_error := json.parse(output, .JSON, false, context.temp_allocator)
 	object, is_object := value.(json.Object)

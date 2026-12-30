@@ -18,7 +18,6 @@ AWS_Test_HTTP :: struct {
 	ok:                bool,
 }
 
-// Serialize only the shared fake provider; unrelated tests can run in parallel.
 aws_test_http_mutex: sync.Mutex
 
 aws_test_http_state: ^AWS_Test_HTTP

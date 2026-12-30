@@ -1,9 +1,3 @@
-// The project's task runner. Taskfile.yml builds it to build/tasks and every task
-// is one of its commands, run from the repository root.
-//
-// ODIN selects the compiler (default "odin"). The dependencies come from the pins
-// of .krs/packages.json, fetched once per lock into build/shared;
-// WEBTOOLS_SHARED selects another collection instead.
 package main
 
 import "core:fmt"
@@ -109,8 +103,6 @@ main :: proc() {
 	os.exit(64)
 }
 
-// Everything offline, in the order a failure is cheapest to find. Each step is a
-// command of COMMANDS.
 CHECK_STEPS :: []string {
 	"tidy",
 	"deps",
@@ -141,7 +133,6 @@ check_command :: proc(arguments: []string) -> int {
 	return 0
 }
 
-// Commands whose progress is reported: check, the test runners, and check's steps.
 command_reported :: proc(name: string) -> bool {
 	return name == "check" || name == "test" || name == "fuzz" || command_section(name) != ""
 }

@@ -2,11 +2,6 @@ version: '3'
 
 silent: true
 
-# Every task is a command of cmd/tasks, an Odin program built to build/tasks.
-# ODIN selects the compiler. The dependencies are the pins of .krs/packages.json,
-# fetched once per lock into build/shared; WEBTOOLS_SHARED selects another collection instead (for
-# example ~/dev/oss/Odin/shared, to build against live checkouts).
-
 tasks:
   check:
     desc: Type-check the library and run every offline test

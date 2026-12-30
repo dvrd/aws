@@ -5,8 +5,6 @@ import "core:strings"
 import "core:testing"
 import "core:time"
 
-// Fuzzing of request building: any key and configuration yields a well-formed
-// request, and key encoding round-trips.
 @(test)
 fuzz_requests_are_well_formed_for_any_key_and_configuration :: proc(t: ^testing.T) {
 	context.allocator = context.temp_allocator
@@ -16,8 +14,6 @@ fuzz_requests_are_well_formed_for_any_key_and_configuration :: proc(t: ^testing.
 	built := 0
 	rounds := fuzz_rounds(5000)
 	for round in 0 ..< rounds {
-		// Invalid characters are only offered to one configuration in eight, so
-		// that enough requests are still built.
 		noisy := fuzz_next(&fuzz) % 8 == 0
 		config := S3_Config {
 			bucket     = fuzz_text(&fuzz, 12, "abc.-xyz019A_/" if noisy else "abc.-xyz019"),
@@ -36,7 +32,6 @@ fuzz_requests_are_well_formed_for_any_key_and_configuration :: proc(t: ^testing.
 		}
 		built += 1
 		fuzz_ok(t, config.bucket != "" && key != "", round, "empty")
-		// The accepted-configuration rule, stated independently of s3_config_check.
 		fuzz_ok(t, len(config.bucket) >= 3 && len(config.bucket) <= 63, round, config.bucket)
 		for character in transmute([]u8)config.bucket {
 			valid := (character >= 'a' && character <= 'z') ||
@@ -52,7 +47,6 @@ fuzz_requests_are_well_formed_for_any_key_and_configuration :: proc(t: ^testing.
 		for text in ([]string{request.url, url}) {
 			fuzz_ok(t, strings.has_prefix(text, "https://"), round, text)
 			for character in transmute([]u8)text {
-				// Only URL characters reach the wire: the key is percent-encoded.
 				fuzz_ok(t, character > 0x20 && character < 0x7f, round, text)
 			}
 		}

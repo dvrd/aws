@@ -42,7 +42,6 @@ main :: proc() {
 
 	result: aws.S3_Result
 	body := "public-fixture-body"
-	// The public signed calls with the default executor.
 	switch os.args[3] {
 	case "PUT":
 		result = aws.s3_put(
@@ -75,7 +74,6 @@ main :: proc() {
 		os.exit(2)
 	}
 
-	// No credentials, headers, resource identifiers or provider body in the result.
 	observation := struct {
 		passed, ok, transport_ok: bool,
 		status:                   int,

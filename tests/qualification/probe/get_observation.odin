@@ -6,7 +6,6 @@ import "core:strings"
 import "shared:async"
 import "shared:surf"
 
-// Receipt values are enum names, never provider-controlled strings.
 S3_Observed_Code :: enum {
 	None,
 	Unknown,
@@ -57,7 +56,6 @@ observed_error_code :: proc(body: []u8) -> S3_Observed_Code {
 	   strings.count(text, "<Error") != 1 ||
 	   strings.contains(text, "<!") ||
 	   strings.contains(text, "&") {
-		// The parser decodes references and unwraps CDATA; a code spelled through either is not strict.
 		return .Unknown
 	}
 
@@ -121,8 +119,6 @@ observed_error_code :: proc(body: []u8) -> S3_Observed_Code {
 	return .Unknown
 }
 
-// The live branch calls the production executor once, with the original request.
-// Observation precedes s3_get's error-body disposal; no body is retained.
 observed_get :: proc(request: aws.HTTP_Request) -> ([]u8, aws.HTTP_Result) {
 	capture := cast(^S3_Read_Observation)context.user_ptr
 	if capture.calls != 0 {

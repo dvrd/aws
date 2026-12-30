@@ -22,14 +22,11 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest]
     env:
-      # LLVM 22 is the backend of the compiler pinned in ODIN_COMMIT.
       LLVM_MAJOR: "22"
       LLVM_SH_SHA256: "03878e08f47b66cc95bc4b544b0db3c6d9ce8d60e6cf2492ae357984330a9eae"
       TASK_INSTALL_SHA256: "e360c4d49273347e8ceb740f98d81d0b8b753de7d1b3c3452bdae7ec54289b99"
-      # Latest krs release built with that same compiler commit.
       KRS_REF: v0.3.1
       KRS_COMMIT: 9c5ea02bf1d86192659fcf3c7fc782f03de45857
-      # Cold runners compile the sanitized suites more slowly than the 120s base.
       AWS_TASK_TIMEOUT_SCALE: "3"
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -73,7 +70,6 @@ jobs:
           git init -q "$RUNNER_TEMP/Odin"
           cd "$RUNNER_TEMP/Odin"
           git remote add origin https://github.com/dvrd/Odin.git
-          # By SHA: the pinned commit need not stay on a branch tip.
           git fetch --depth 1 origin "$sha"
           git checkout --detach FETCH_HEAD
           test "$(git rev-parse HEAD)" = "$sha"

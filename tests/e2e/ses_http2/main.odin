@@ -1,10 +1,3 @@
-// Sends SES messages with ses_send and the default executor to an owned TLS
-// server that speaks HTTP/2 only, as SES endpoints negotiate it.
-//
-// Usage: run from the repository root. The server offers ALPN h2 alone, so a
-// client that cannot speak HTTP/2 fails the handshake. Each case answers one
-// send and checks what both sides observed; the probe's executor sends the
-// request to the server's loopback port and trusts the fixture certificate.
 package main
 
 import aws "shared:aws"
@@ -25,10 +18,7 @@ RECIPIENT :: "recipient@example.com"
 SUBJECT :: "public fixture subject"
 TEXT :: "public fixture text"
 MESSAGE_ID :: "public-fixture-message"
-// Under aws.HTTP_RESPONSE_LIMIT, over several 16 KiB DATA frames.
 PADDED_BYTES :: 60000
-// Past the response limit and past the client's 64 KiB stream window, so the
-// client must grow the window or drop the stream to finish.
 OVERSIZE_BYTES :: 256 * 1024
 
 Answer :: enum {
@@ -51,8 +41,6 @@ CASES :: [?]Case {
 	{"rejected", .Rejected, .Rejected},
 }
 
-// What the handler saw of the current case. One send runs at a time, and the
-// handler writes this before it answers, so the probe reads it after ses_send.
 Seen :: struct {
 	requests:      int,
 	http2, signed: bool,
@@ -114,7 +102,6 @@ handle :: proc(r: ^async.Server_Request, w: ^async.Server_Response, user: rawptr
 	return .Done
 }
 
-// Records whether the request is the signed SES send the probe made, over HTTP/2.
 request_check :: proc(r: ^async.Server_Request) {
 	seen.http2 = async.request_protocol(r) == .HTTP2
 	content_type, _ := async.request_header(r, "content-type")
@@ -159,7 +146,6 @@ request_check :: proc(r: ^async.Server_Request) {
 		message.Content.Simple.Body.Text.Data == TEXT
 }
 
-// The default executor, sent to the owned server and trusting its certificate.
 loopback_execute :: proc(request: aws.HTTP_Request) -> ([]u8, aws.HTTP_Result) {
 	redirected := request
 	path := request.url[strings.index(request.url, SES_PATH):]
@@ -226,7 +212,6 @@ answers_free :: proc() {
 	delete(answers[.Oversize])
 }
 
-// Sends every case and prints one observation per case. True when all passed.
 cases_run :: proc() -> bool {
 	config := aws.SES_Config {
 		region    = "us-east-1",

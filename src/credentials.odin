@@ -10,25 +10,6 @@ import "core:thread"
 import "core:time"
 import "shared:async"
 
-// How a server uses the cache; doc.odin says which call suits which thread.
-//
-//   cache: aws.Credential_Cache
-//   aws.credential_cache_init(&cache, aws.http_execute_default, aws.credential_clock_wall)
-//   refresher: aws.Credential_Refresher
-//   aws.credential_refresher_start(&refresher, &cache)
-//
-//   // in a request handler:
-//   lease, error := aws.credential_lease_cached(&cache)
-//   if error.kind != .None { /* 503: credentials not ready */ }
-//   defer aws.credential_lease_release(&cache, &lease)
-//   result := aws.s3_put(config, aws.credential_lease_credentials(lease), key, body, type)
-//
-//   // at shutdown, after handlers stop:
-//   aws.credential_refresher_stop(&refresher)
-//   aws.credential_cache_destroy(&cache)
-
-// Uncached resolution for scripts; servers use a Credential_Cache. The strings borrow
-// context.temp_allocator, unwiped, and each call reads the environment again.
 aws_credentials :: proc() -> (credentials: AWS_Credentials, ok: bool) {
 	return aws_credentials_with_http(http_execute_default)
 }
@@ -53,7 +34,6 @@ aws_credentials_with_http :: proc(
 	if failure.kind != .None || snap == nil {
 		return
 	}
-	// Copies live in the temp allocator. A failed copy is not a credential.
 	defer credential_snapshot_erase(nil, snap)
 	access_key, access_error := strings.clone(snap.access_key, context.temp_allocator)
 	secret_key, secret_error := strings.clone(snap.secret_key, context.temp_allocator)
@@ -77,8 +57,6 @@ aws_credentials_valid :: proc(value: AWS_Credentials) -> bool {
 		return false
 	}
 
-	// The keys and the token go into header values as written: visible ASCII only,
-	// so no side can trim or reject a byte the signature covers.
 	for text in ([]string{value.access_key, value.secret_key, value.session_token}) {
 		if !text_visible(text) {
 			return false
@@ -90,12 +68,10 @@ aws_credentials_valid :: proc(value: AWS_Credentials) -> bool {
 
 Credential_Clock :: proc(data: rawptr) -> time.Time
 
-// The real time, for a Credential_Cache outside tests.
 credential_clock_wall :: proc(_: rawptr) -> time.Time {
 	return time.now()
 }
 
-// Enabled sources. Unsupported mechanisms are not members; they return a typed error.
 Credential_Mode :: enum {
 	Environment,
 	Profile,
@@ -142,12 +118,11 @@ Credential_Error :: struct {
 	unsupported: Credential_Unsupported,
 }
 
-// One published triple. Fields are written only before the cache stores the pointer.
 Credential_Snapshot :: struct {
 	source:        Credential_Source,
 	has_expiry:    bool,
 	expires:       time.Time,
-	resolved:      time.Time, // when the cache published it
+	resolved:      time.Time,
 	access_key:    string,
 	secret_key:    string,
 	session_token: string,
@@ -156,7 +131,6 @@ Credential_Snapshot :: struct {
 	storage:       []byte,
 }
 
-// Borrow of one snapshot. Strings alias snapshot storage until release.
 Credential_Lease :: struct {
 	snapshot:      ^Credential_Snapshot,
 	source:        Credential_Source,
@@ -171,7 +145,6 @@ Credential_Cancel :: struct {
 	cancelled: int,
 }
 
-// Waiters blocked on the single in-flight refresh. The caller that performs it is not a waiter.
 CREDENTIAL_WAITERS_MAX :: 8
 
 @(private)
@@ -182,11 +155,8 @@ CREDENTIAL_SECRET_MAX :: 256
 CREDENTIAL_TOKEN_MAX :: 8192
 @(private)
 CREDENTIAL_ROLE_MAX :: 128
-// Temp memory one resolution may use. Allocated in credential_cache_init, zeroed
-// after each refresh, and wiped and freed in credential_cache_destroy.
 @(private)
 CREDENTIAL_SCRATCH_BYTES :: 1 << 20
-// One resolution reads a profile and three metadata replies, and decodes a document.
 #assert(CREDENTIAL_SCRATCH_BYTES >= 5 * HTTP_RESPONSE_LIMIT)
 @(private)
 CREDENTIAL_IMDS_TOKEN_MAX :: 4096
@@ -206,21 +176,20 @@ Credential_Cache :: struct {
 	refresh_attempt: u64,
 	failed_attempt:  u64,
 	refresh_error:   Credential_Error,
-	expired_source:  Credential_Source, // source of credentials dropped for expiry; None once new ones are published
+	expired_source:  Credential_Source,
 	waiters:         int,
 	live_readers:    int,
 	closed:          bool,
 	scratch:         []byte,
 }
 
-// What one resolution needs. The cache keeps one; aws_credentials builds one per call.
 @(private)
 Credential_Resolver :: struct {
 	execute:    HTTP_Execute,
 	clock:      Credential_Clock,
 	clock_data: rawptr,
 	modes:      Credential_Modes,
-	allocator:  mem.Allocator, // the snapshot's allocator
+	allocator:  mem.Allocator,
 }
 
 @(private)
@@ -272,7 +241,6 @@ credential_cache_init :: proc(
 	return {}
 }
 
-// Requires no lease and no refresh. Snapshot bytes are wiped before release.
 credential_cache_destroy :: proc(cache: ^Credential_Cache) -> Credential_Error {
 	if cache == nil {
 		return {kind = .Invalid_Argument}
@@ -318,7 +286,6 @@ credential_cancel :: proc(cache: ^Credential_Cache, cancel: ^Credential_Cancel) 
 	sync.mutex_unlock(&cache.mutex)
 }
 
-// EC2 link-local is contacted only when that mode is enabled and the disable switch is not exactly "true".
 @(private)
 credential_ec2_probe_permitted :: proc(modes: Credential_Modes) -> bool {
 	if .EC2 not_in modes {
@@ -328,19 +295,12 @@ credential_ec2_probe_permitted :: proc(modes: Credential_Modes) -> bool {
 	return os.get_env("AWS_EC2_METADATA_DISABLED", context.temp_allocator) != "true"
 }
 
-// Credentials that expire within this margin are replaced by credential_refresh.
 CREDENTIAL_REFRESH_MARGIN :: 5 * time.Minute
 
-// Credentials stop being handed out this long before they expire, so a request
-// signed with a fresh lease is not refused for arriving after the expiry.
 CREDENTIAL_EXPIRY_SKEW :: 15 * time.Second
 
-// Credentials with no expiry (a profile, or no AWS_CREDENTIAL_EXPIRATION) are read
-// again once this old, so a rotated file is noticed without a restart.
 CREDENTIAL_STATIC_REFRESH :: 15 * time.Minute
 
-// A lease from the cache as it is, with no I/O or waiting, so a request handler may call it.
-// Expired when the cached credentials ran out, Unavailable when none were ever resolved.
 credential_lease_cached :: proc(
 	cache: ^Credential_Cache,
 ) -> (
@@ -367,11 +327,6 @@ credential_lease_cached :: proc(
 	return {}, {kind = .Unavailable}
 }
 
-// Replaces the credentials when none are usable, they expire within margin, or they have
-// no expiry and are CREDENTIAL_STATIC_REFRESH old; otherwise it returns at once. Leases
-// keep the old ones, and a failed attempt leaves them in place while they are usable.
-// Blocks for the provider's calls: call it more often than margin from a maintenance
-// thread, never from a request handler. Busy when another refresh is running.
 credential_refresh :: proc(
 	cache: ^Credential_Cache,
 	margin: time.Duration = CREDENTIAL_REFRESH_MARGIN,
@@ -407,10 +362,6 @@ credential_refresh :: proc(
 	return cache.refresh_error
 }
 
-// Resolves once and publishes the result. The caller holds the mutex and has seen
-// that no refresh is active; the mutex is released for the provider's calls and
-// held again on return. Returns the attempt number, which equals
-// cache.failed_attempt when the attempt failed.
 @(private)
 credential_refresh_run :: proc(cache: ^Credential_Cache) -> (target: u64) {
 	cache.refresh_active = true
@@ -472,8 +423,6 @@ credential_refresh_run :: proc(cache: ^Credential_Cache) -> (target: u64) {
 	return target
 }
 
-// A lease, resolving credentials on this thread when none are usable, so it can block
-// for the provider's calls or another caller's refresh. Not for request handlers.
 credential_lease :: proc(
 	cache: ^Credential_Cache,
 	cancel: ^Credential_Cancel = nil,
@@ -555,7 +504,6 @@ credential_lease :: proc(
 	}
 }
 
-// Drops the borrow. The lease is cleared. Storage is wiped once no reader remains on a retired snapshot.
 credential_lease_release :: proc(cache: ^Credential_Cache, lease: ^Credential_Lease) {
 	if cache == nil || lease == nil || lease.snapshot == nil {
 		if lease != nil {
@@ -574,7 +522,6 @@ credential_lease_release :: proc(cache: ^Credential_Cache, lease: ^Credential_Le
 		return
 	}
 
-	// live_readers counts the leases of every snapshot of this cache.
 	assert(cache.live_readers >= snap.readers, "the cache counts fewer leases than one snapshot holds")
 	snap.readers -= 1
 	cache.live_readers -= 1
@@ -584,15 +531,10 @@ credential_lease_release :: proc(cache: ^Credential_Cache, lease: ^Credential_Le
 	}
 }
 
-// The lease's credentials for a signer. They borrow the lease until
-// credential_lease_release: never keep them past it or hand them to another thread.
-// A zero lease gives zero credentials, which every signer refuses.
 credential_lease_credentials :: proc(lease: Credential_Lease) -> AWS_Credentials {
 	return {lease.access_key, lease.secret_key, lease.session_token}
 }
 
-// Calls credential_refresh on its own thread at start and then every interval, which is
-// shorter than margin. The cache must outlive it: stop it before credential_cache_destroy.
 Credential_Refresher :: struct {
 	cache:    ^Credential_Cache,
 	interval: time.Duration,
@@ -600,19 +542,13 @@ Credential_Refresher :: struct {
 	thread:   ^thread.Thread,
 	mutex:    sync.Mutex,
 	cond:     sync.Cond,
-	stopping: bool, // guarded by mutex
-	attempts: int, // guarded by mutex
-	last:     Credential_Error, // guarded by mutex; the latest refresh result
+	stopping: bool,
+	attempts: int,
+	last:     Credential_Error,
 }
 
-// How often a Credential_Refresher calls credential_refresh by default; well
-// inside CREDENTIAL_REFRESH_MARGIN.
 CREDENTIAL_REFRESH_INTERVAL :: time.Minute
 
-// Starts the thread without waiting for its first refresh; call it once, from the thread
-// that owns the refresher. Invalid_Argument for a nil refresher or cache, one already
-// started, interval <= 0, margin < 0 or interval >= margin; Allocation_Failed when the
-// thread cannot be created.
 credential_refresher_start :: proc(
 	refresher: ^Credential_Refresher,
 	cache: ^Credential_Cache,
@@ -640,14 +576,11 @@ credential_refresher_start :: proc(
 	return {}
 }
 
-// The refresher's thread. It ends when stop is requested, or after the cache
-// reports Closed (destroyed under it).
 @(private)
 credential_refresher_run :: proc(data: rawptr) {
 	refresher := cast(^Credential_Refresher)data
 	for {
 		error := credential_refresh(refresher.cache, refresher.margin)
-		// The refresh's temp allocations end here, so a long-lived thread does not grow its temp allocator.
 		free_all(context.temp_allocator)
 
 		sync.mutex_lock(&refresher.mutex)
@@ -657,7 +590,6 @@ credential_refresher_run :: proc(data: rawptr) {
 			sync.mutex_unlock(&refresher.mutex)
 			return
 		}
-		// Cond waits can wake early or spuriously; wait until the deadline or a stop.
 		deadline := time.tick_add(time.tick_now(), refresher.interval)
 		for !refresher.stopping {
 			remaining := time.tick_diff(time.tick_now(), deadline)
@@ -674,9 +606,6 @@ credential_refresher_run :: proc(data: rawptr) {
 	}
 }
 
-// Stops and joins the thread, waiting at most for one refresh in progress (up to 4.5 s).
-// Safe on a refresher never started, and it may be started again afterwards. Call it from
-// the thread that started it, or from one other thread at a time.
 credential_refresher_stop :: proc(refresher: ^Credential_Refresher) {
 	if refresher == nil || refresher.thread == nil {
 		return
@@ -690,8 +619,6 @@ credential_refresher_stop :: proc(refresher: ^Credential_Refresher) {
 	refresher.thread = nil
 }
 
-// The number of refreshes run and the latest result, for health checks. Does
-// not block beyond the refresher's mutex; any thread may call it.
 credential_refresher_status :: proc(
 	refresher: ^Credential_Refresher,
 ) -> (
@@ -743,7 +670,6 @@ credential_snapshot_borrow :: proc(snap: ^Credential_Snapshot) -> Credential_Lea
 	}
 }
 
-// Borrows the snapshot when it is usable now. The caller holds the mutex.
 @(private)
 credential_lease_borrow_locked :: proc(cache: ^Credential_Cache) -> (lease: Credential_Lease, ok: bool) {
 	if !credential_snapshot_usable(cache.snapshot, cache.clock(cache.clock_data)) {
@@ -891,8 +817,6 @@ credential_resolve_environment :: proc(
 				return nil, {kind = .Incomplete, source = .Environment}, true
 			}
 
-			// AWS_CREDENTIAL_EXPIRATION, as exported with temporary credentials, bounds
-			// them here too. Without it they are static.
 			expiration := credential_env("AWS_CREDENTIAL_EXPIRATION")
 			expires: time.Time
 			if expiration != "" {
@@ -906,7 +830,6 @@ credential_resolve_environment :: proc(
 				}
 			}
 
-			// The snapshot copies the triple before the deferred wipes run.
 			snap, error = credential_snapshot_new(
 				resolver.allocator,
 				.Environment,
@@ -931,7 +854,6 @@ credential_resolve_profile :: proc(
 	decided: bool,
 ) {
 	if .Profile in resolver.modes {
-		// Keep env copies distinct from literals and formatted paths so wiping cannot touch them.
 		profile_env := credential_env("AWS_PROFILE")
 		defer credential_wipe_text(profile_env)
 		profile := profile_env if profile_env != "" else "default"
@@ -948,8 +870,6 @@ credential_resolve_profile :: proc(
 		loaded, unsupported, data, read_error := credential_profile_load(path, profile, true)
 		defer credential_wipe_text(string(data))
 
-		// A missing path, or one that is not a regular file (/dev/null is a common
-		// way to turn the file off), means no profile; anything else fails closed.
 		if read_error.kind != .None && read_error.kind != .Open_Failed && read_error.kind != .Not_Regular {
 			return nil, {kind = .Unavailable, source = .Profile}, true
 		}
@@ -1070,7 +990,6 @@ credential_fetch_document :: proc(
 		return nil, {kind = .Unavailable, source = source}
 	}
 	data, ok := credential_metadata_call(resolver.execute, .GET, url, headers)
-	// The reply is the document that carries the secret, not only its decoded copy.
 	defer credential_reply_wipe(resolver.execute, data)
 	document: struct {
 		code:       string `json:"Code"`,
@@ -1116,7 +1035,6 @@ credential_fetch_document :: proc(
 	)
 }
 
-// How long one ECS or EC2 metadata call waits.
 CREDENTIAL_METADATA_TIMEOUT_MS :: 1500
 #assert(CREDENTIAL_METADATA_TIMEOUT_MS <= HTTP_TIMEOUT_MAX_MS)
 
@@ -1145,7 +1063,6 @@ credential_metadata_call :: proc(
 	return reply, true
 }
 
-// Fixed link-local metadata only. Full credential URIs and any other host are rejected.
 @(private)
 credential_metadata_url_permitted :: proc(url: string) -> bool {
 	if strings.contains_any(url, "\\@") ||
@@ -1196,8 +1113,6 @@ credential_relative_uri_ok :: proc(relative: string) -> bool {
 	return credential_text_printable(relative)
 }
 
-// Printable ASCII only: no space, control character or byte above 0x7e. What the
-// metadata service returns is put into URLs and header values.
 @(private)
 credential_text_printable :: proc(text: string) -> bool {
 	return text_visible(text)
@@ -1213,9 +1128,6 @@ credential_bounded_valid :: proc(value: AWS_Credentials) -> bool {
 	)
 }
 
-// Erases a metadata reply. Only the default executor's replies are known to be
-// writable memory of the temporary allocator; an injected executor may return
-// memory this package must not write to, and owns the lifetime of its replies.
 @(private)
 credential_reply_wipe :: proc(execute: HTTP_Execute, reply: []byte) {
 	if execute == http_execute_default && len(reply) > 0 {
@@ -1223,9 +1135,6 @@ credential_reply_wipe :: proc(execute: HTTP_Execute, reply: []byte) {
 	}
 }
 
-// An expiry with an explicit zone: YYYY-MM-DDTHH:MM:SS[.fraction](Z|+HH:MM|-HH:MM).
-// Dropping the fraction can only make credentials expire earlier. core:time's RFC 3339
-// parser stops inside a fraction longer than two digits.
 @(private)
 credential_instant_parse :: proc(text: string) -> (instant: time.Time, ok: bool) {
 	number :: proc(text: string) -> (value: int, ok: bool) {
@@ -1313,7 +1222,6 @@ credential_profile_load :: proc(
 	}
 	section := ""
 	source := string(data)
-	// An editor's UTF-8 byte order mark is not part of the first section header.
 	source = strings.trim_prefix(source, "\xef\xbb\xbf")
 	for raw_line in strings.split_iterator(&source, "\n") {
 		line := strings.trim_space(raw_line)
@@ -1322,8 +1230,6 @@ credential_profile_load :: proc(
 			continue
 		}
 
-		// The header is everything between the first '[' and the last ']', spaces
-		// included, as the AWS CLI reads it; text after the last ']' is ignored.
 		if line[0] == '[' {
 			if closing := strings.last_index_byte(line, ']'); closing > 0 {
 				section = line[1:closing]
@@ -1335,7 +1241,6 @@ credential_profile_load :: proc(
 			continue
 		}
 
-		// "name = value" or "name: value", whichever delimiter comes first.
 		equal := strings.index_any(line, "=:")
 
 		if equal < 1 {
@@ -1345,7 +1250,6 @@ credential_profile_load :: proc(
 		key := strings.trim_space(line[:equal])
 		value := strings.trim_space(line[equal + 1:])
 
-		// Option names are case-insensitive, as in the AWS CLI.
 		is_one_of :: proc(key: string, names: ..string) -> bool {
 			for name in names {
 				if strings.equal_fold(key, name) {

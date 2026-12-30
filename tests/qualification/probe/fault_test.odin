@@ -6,7 +6,6 @@ import "core:strings"
 import "core:testing"
 import "shared:async"
 
-// These are deterministic SDK/qualification boundary faults, not live providers.
 AWS_Qualification_Fault :: struct {
 	t:                     ^testing.T,
 	status, reads, writes: int,
@@ -27,7 +26,6 @@ aws_fault_get :: proc(request: aws.HTTP_Request) -> ([]u8, aws.HTTP_Result) {
 		raw := "<Error><Code>ExpiredToken</Code><Message>private-fault-body</Message></Error>"
 		body := make([]u8, len(raw), request.response_allocator)
 		copy(body, transmute([]u8)raw)
-		// Let s3_get classify the status and dispose of this body.
 		return body, {status = async.HTTP_Status(fault.status)}
 	}
 	if fault.object == .Absent {
@@ -105,7 +103,6 @@ aws_qualification_write_failures_preserve_response_evidence_without_internal_rep
 			testing.expect_value(t, effect, .Response_Received)
 			testing.expect_value(t, fault.reads, 1)
 			testing.expect_value(t, fault.writes, 1)
-			// A caller's explicit reconciliation reads once; it must not repeat mutation.
 			reconciled := aws_fault_probe(&fault, .Reconcile)
 			testing.expect(t, reconciled.ok && reconciled.object == fault.object)
 			testing.expect_value(t, fault.reads, 2)

@@ -3,7 +3,6 @@ package main
 import "core:encoding/json"
 import "core:testing"
 
-// Unit tests of cmd/qualify/document.odin: strict decoding and canonical encoding.
 @(test)
 documents_refuse_duplicate_members_and_non_finite_numbers :: proc(t: ^testing.T) {
 	test: Test
@@ -51,7 +50,6 @@ documents_encode_sorted_and_escaped :: proc(t: ^testing.T) {
 		string(encode(value)),
 		`{"alpha":"line\u000aquote\"back\\slash\u0001","inner":{"a":{},"b":false},"mid":[true,null,1.5],"zeta":-1}`,
 	)
-	// What encode writes, decode reads back to the same bytes.
 	again, failure := decode(encode(value))
 	testing.expect_value(t, failure, Failure.None)
 	testing.expect_value(t, string(encode(again)), string(encode(value)))

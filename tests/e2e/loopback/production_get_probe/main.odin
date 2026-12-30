@@ -25,8 +25,6 @@ main :: proc() {
 		path_style = true,
 	}
 
-	// The public s3_get with its default executor, not an injected callback.
-	// The owned peer closes during TLS.
 	body, error := aws.s3_get(
 		config,
 		{access_key = "fixture-access", secret_key = "fixture-secret"},
